@@ -1,0 +1,89 @@
+name: Build B2L XNU kernel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          ref: beyond2lte-port
+          path: project
+
+      - name: Checkout modified XNU
+        uses: actions/checkout@v4
+        with:
+          ref: b2l-work-backup-20261127
+          path: project/xnu
+
+      - name: Verify XNU revision
+        run: |
+          EXPECTED="2db280759a22426bc45ba048c93dfb959050f723"
+          ACTUAL="$(git -C project/xnu rev-parse HEAD)"
+          echo "XNU: $ACTUAL"
+          test "$ACTUAL" = "$EXPECTED"
+          test -f project/xnu/pexpert/pexpert/arm64/B2L.h
+
+      - name: Select Xcode 26.5
+        run: |
+          sudo xcode-select --switch \
+            /Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Download and install KDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/kdk"
+          gh release download kdk-26.5-25F71 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "Kernel_Debug_Kit_26.5_build_25F71.dmg" \
+            --dir "$RUNNER_TEMP/kdk"
+
+          MOUNT="$RUNNER_TEMP/kdk-mount"
+          mkdir -p "$MOUNT"
+
+          hdiutil attach \
+            "$RUNNER_TEMP/kdk/Kernel_Debug_Kit_26.5_build_25F71.dmg" \
+            -readonly -nobrowse -mountpoint "$MOUNT"
+
+          sudo installer -pkg "$MOUNT/KernelDebugKit.pkg" -target /
+          hdiutil detach "$MOUNT"
+
+          test -d /Library/Developer/KDKs/KDK_26.5_25F71.kdk
+
+      - name: Build XNU kernel
+        run: |
+          set -o pipefail
+
+          export KDKROOT="/Library/Developer/KDKs/KDK_26.5_25F71.kdk"
+          export B2L_DEPSROOT="$RUNNER_TEMP/b2l-deps"
+          export BUILD_JOBS=4
+          export BUILD_MEMORY_BYTES=12884901888
+          export BUILD_DIR="$GITHUB_WORKSPACE/project/out/xnu-b2l-ref"
+
+          cd project
+
+          bash scripts/build-kernel.sh \
+            CWARNFLAGS=-w CXXWARNFLAGS=-w \
+            2>&1 | tee "$RUNNER_TEMP/xnu-build.log"
+
+      - name: Upload kernel and build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-xnu-build
+          path: |
+            project/out/xnu-b2l-ref/obj/DEVELOPMENT_ARM64_B2L/mach.development.b2l
+            ${{ runner.temp }}/xnu-build.log
+          if-no-files-found: warn
+          retention-days: 7
