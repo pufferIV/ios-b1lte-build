@@ -63,6 +63,9 @@
 #include <kern/coalition.h>
 #include <pexpert/device_tree.h>
 #include <pexpert/arm64/board_config.h>
+#if defined(B2L)
+#include <arm64/b2l_cpu_affinity.h>
+#endif
 #include <kern/smr.h>
 
 #include <IOKit/IOPlatformExpert.h>
@@ -1248,7 +1251,11 @@ ml_parse_cpu_topology(void)
 		 * on the value provided by EDT. Instead, use the MPIDR value to see if we have
 		 * seen this exact cluster before. If so, then reuse that cluster ID for this CPU.
 		 */
-#if HAS_CLUSTER
+#if defined(B2L)
+        /* Firmware CPU_ON IDs overlap across core microarchitectures.
+         * Scheduler clusters come from the validated board DT, not AFF1. */
+        uint32_t phys_cluster_id = (uint32_t)ml_readprop(child, "cluster-id", ML_READPROP_MANDATORY);
+#elif HAS_CLUSTER
 		uint32_t phys_cluster_id = MPIDR_CLUSTER_ID(cpu->phys_id);
 #else
 		uint32_t phys_cluster_id = (cpu->cluster_type == CLUSTER_TYPE_P);
@@ -1446,6 +1453,11 @@ ml_get_cpu_number_local(void)
 
 	/* We identify the CPU based on the constant bits of MPIDR_EL1. */
 	MRS(mpidr_el1_value, "MPIDR_EL1");
+#if defined(B2L)
+    int target = b2l_cpu_from_identity(mpidr_el1_value,__builtin_arm_rsr64("MIDR_EL1"));
+    if (target < 0) panic("B2L CPU: unsupported local affinity 0x%llx", mpidr_el1_value);
+    mpidr_el1_value = (uint32_t)b2l_cpu_firmware_id((unsigned)target);
+#endif
 	cpu_id = ml_get_cpu_number((uint32_t)mpidr_el1_value);
 
 	assert(cpu_id <= (unsigned int)ml_get_max_cpu_number());
@@ -1461,6 +1473,11 @@ ml_get_cluster_number_local()
 
 	/* We identify the cluster based on the constant bits of MPIDR_EL1. */
 	MRS(mpidr_el1_value, "MPIDR_EL1");
+#if defined(B2L)
+    int target = b2l_cpu_from_identity(mpidr_el1_value,__builtin_arm_rsr64("MIDR_EL1"));
+    if (target < 0) panic("B2L CPU: unsupported local affinity 0x%llx", mpidr_el1_value);
+    mpidr_el1_value = (uint32_t)b2l_cpu_firmware_id((unsigned)target);
+#endif
 	cluster_id = ml_get_cluster_number((uint32_t)mpidr_el1_value);
 
 	assert(cluster_id <= (unsigned int)ml_get_max_cluster_number());
@@ -1650,6 +1667,10 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
     processor_t *processor_out, ipi_handler_t *ipi_handler_out,
     perfmon_interrupt_handler_func *pmi_handler_out)
 {
+#if defined(B2L)
+    extern void b2l_early_trace(const char *, ...);
+    b2l_early_trace("B2L REG: cpu=%u enter current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 	cpu_data_t *this_cpu_datap = cpu_datap(in_processor_info->log_id);
 	assert3u(this_cpu_datap->cpu_number, ==, in_processor_info->log_id); /* from ml_bootstrap_processors() */
 
@@ -1706,7 +1727,13 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
 	processor_t processor = PERCPU_GET_WITH_BASE(other_percpu_base(this_cpu_datap->cpu_number), processor);
 	*processor_out = processor;
 	if (!is_boot_cpu) {
+#if defined(B2L)
+        b2l_early_trace("B2L REG: cpu=%u smr begin current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 		smr_cpu_init(*processor_out);
+#if defined(B2L)
+        b2l_early_trace("B2L REG: cpu=%u smr done current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 	}
 	*ipi_handler_out = cpu_signal_handler;
 #if CONFIG_CPU_COUNTERS
@@ -1751,7 +1778,13 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
 #endif
 
 	if (!is_boot_cpu) {
+#if defined(B2L)
+        b2l_early_trace("B2L REG: cpu=%u random begin current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 		random_cpu_init(this_cpu_datap->cpu_number);
+#if defined(B2L)
+        b2l_early_trace("B2L REG: cpu=%u random done current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 		// now let next CPU register itself
 		OSIncrementAtomic((SInt32*)&real_ncpus);
 	}
@@ -1766,7 +1799,13 @@ ml_processor_register(ml_processor_info_t *in_processor_info,
 	 * It needs to be booted here for the boot processor to finish the
 	 * subsequent registerInterrupt operations and unblock the other cores.
 	 */
+#if defined(B2L)
+    b2l_early_trace("B2L REG: cpu=%u processor_boot begin current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 	processor_boot(processor);
+#if defined(B2L)
+    b2l_early_trace("B2L REG: cpu=%u processor_boot done current=%d preempt=%d irq=%d\n", in_processor_info->log_id, cpu_number(), get_preemption_level(), ml_get_interrupts_enabled());
+#endif
 #endif /* !USE_APPLEARMSMP */
 
 	return KERN_SUCCESS;
@@ -3406,3 +3445,12 @@ ml_unsafe_kernel_text(void)
 	return false;
 }
 #endif /* DEVELOPMENT || DEBUG || CONFIG_DTRACE || CONFIG_CSR_FROM_DT */
+
+#if defined(B2L)
+boolean_t
+ml_device_is_prod_fused(void)
+{
+        /* This research target has no Apple production-fuse policy source. */
+        return FALSE;
+}
+#endif

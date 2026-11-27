@@ -16,6 +16,12 @@
 #include        <libkern/libkern.h>
 #include        <machine/exec.h>
 #include        <pexpert/arm64/board_config.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_arm64e_compat.h>
+#include <sys/systm.h>
+#include <sys/proc.h>
+#include <sys/proc_internal.h>
+#endif
 
 int ml_grade_binary(cpu_type_t, cpu_subtype_t, cpu_subtype_t, bool);
 
@@ -87,6 +93,16 @@ ml_grade_binary(cpu_type_t exectype, cpu_subtype_t execsubtype, cpu_subtype_t ex
 		switch (hostsubtype) {
 		case CPU_SUBTYPE_ARM64_V8:
 			switch (execsubtype) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+			case CPU_SUBTYPE_ARM64E:
+				/* Runtime service opt-in, never a changed host CPU identity. */
+				if (b2l_arm64e_compat_enabled() &&
+				    (execfeatures & CPU_SUBTYPE_PTRAUTH_ABI) &&
+				    CPU_SUBTYPE_ARM64_PTR_AUTH_VERSION(execfeatures) <=
+				    CPU_SUBTYPE_ARM64_PTR_AUTH_MAX_PREFERRED_VERSION)
+					return grade_arm64e_binary(execfeatures);
+				return 0;
+#endif
 			case CPU_SUBTYPE_ARM64_V8:
 				return 10;
 			case CPU_SUBTYPE_ARM64_ALL:
@@ -202,3 +218,14 @@ v7:
 
 	return 0;
 }
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* BSD-side process metadata access; no task flag or host subtype fabrication. */
+bool
+b2l_arm64e_current_task(void)
+{
+	proc_t process = current_proc();
+	return process && process->p_cputype == CPU_TYPE_ARM64;   /* B1L-0341: arm64 apps too: they run the arm64e cache */
+	/* until B1L-0340: and (p_cpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E */
+}
+#endif

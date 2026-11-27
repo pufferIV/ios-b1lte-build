@@ -84,8 +84,10 @@
 
 #include <arm64/proc_reg.h>
 #include <pexpert/arm64/boot.h>
+#if !defined(B2L)
 #include <arm64/ppl/sart.h>
 #include <arm64/ppl/uat.h>
+#endif
 
 #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
 #include <arm64/amcc_rorgn.h>
@@ -1544,7 +1546,7 @@ pmap_set_xprr_perm(
 {
 	pvh_assert_locked(pai);
 
-	const vm_offset_t kva = phystokv(vm_first_phys + (pmap_paddr_t)ptoa(pai));
+	const vm_offset_t kva = phystokv(b2l_pai_to_pa(pai));
 	pt_entry_t * const ptep = pmap_pte(kernel_pmap, kva);
 
 	pmap_set_pte_xprr_perm(ptep, expected_perm, new_perm);
@@ -2334,7 +2336,9 @@ pmap_bootstrap(
 	/**
 	 * Bootstrap any necessary SART data structures and values needed from the device tree.
 	 */
+#if !defined(B2L)
 	sart_bootstrap();
+#endif
 
 	/**
 	 * Don't make any assumptions about the alignment of avail_start before this
@@ -2349,8 +2353,16 @@ pmap_bootstrap(
 
 	memset((char *)phystokv(pmap_struct_start), 0, avail_start - pmap_struct_start);
 
-	vm_first_phys = gPhysBase;
-	vm_last_phys = trunc_page(avail_end);
+	#if defined(B2L)
+ vm_first_phys=b2l_owned_ram[0].base;
+#else
+ vm_first_phys = gPhysBase;
+#endif
+	#if defined(B2L)
+ vm_last_phys=b2l_owned_ram[b2l_owned_ram_count-1].base+b2l_owned_ram[b2l_owned_ram_count-1].size;
+#else
+ vm_last_phys = trunc_page(avail_end);
+#endif
 
 	queue_init(&map_pmap_list);
 	queue_enter(&map_pmap_list, kernel_pmap, pmap_t, pmaps);
@@ -2713,6 +2725,37 @@ static bool need_ram_ranges_init = true;
  * Initialize the count of available pages. No lock needed here,
  * as this code is called while kernel boot up is single threaded.
  */
+#if defined(B2L)
+static unsigned b2l_free_region;
+static uint64_t b2l_free_cursor[B2L_RAM_MAX_RANGES];
+static void initialize_ram_ranges(void)
+{
+ avail_page_count=0;
+ for(unsigned i=0;i<b2l_owned_ram_count;i++){
+  uint64_t start=b2l_owned_ram[i].base,end=start+b2l_owned_ram[i].size;
+  if(start==gPhysBase)start=first_avail;
+  assert(start<=end);b2l_free_cursor[i]=start;
+  avail_page_count+=(unsigned)atop(end-start);
+ }
+ need_ram_ranges_init=false;
+}
+unsigned int pmap_free_pages(void){if(need_ram_ranges_init)initialize_ram_ranges();return avail_page_count;}
+unsigned int pmap_free_pages_span(void){return pmap_free_pages();}
+boolean_t pmap_next_page_hi(ppnum_t *pnum,__unused boolean_t might_free){return pmap_next_page(pnum);}
+boolean_t pmap_next_page(ppnum_t *pnum)
+{
+ if(need_ram_ranges_init)initialize_ram_ranges();
+ for(;b2l_free_region<b2l_owned_ram_count;b2l_free_region++){
+  unsigned i=b2l_free_region;uint64_t end=b2l_owned_ram[i].base+b2l_owned_ram[i].size;
+  if(b2l_free_cursor[i]==end)continue;
+  uint64_t pa=b2l_free_cursor[i];assert(b2l_managed_pa(pa));
+  *pnum=(ppnum_t)atop(pa);b2l_free_cursor[i]+=PAGE_SIZE;
+  if(b2l_owned_ram[i].base==gPhysBase)first_avail=b2l_free_cursor[i];
+  assert(avail_page_count);--avail_page_count;return TRUE;
+ }
+ assert(!avail_page_count);return FALSE;
+}
+#else
 static void
 initialize_ram_ranges(void)
 {
@@ -2775,6 +2818,8 @@ pmap_next_page(
 	assert(avail_page_count == 0);
 	return FALSE;
 }
+
+#endif
 
 /**
  * Helper function to check wheter the given physical
@@ -4120,7 +4165,7 @@ pmap_set_ptov_ap(unsigned int pai __unused, unsigned int ap __unused, boolean_t 
 {
 #if __ARM_PTE_PHYSMAP__
 	pvh_assert_locked(pai);
-	vm_offset_t kva = phystokv(vm_first_phys + (pmap_paddr_t)ptoa(pai));
+	vm_offset_t kva = phystokv(b2l_pai_to_pa(pai));
 	pt_entry_t *pte_p = pmap_pte(kernel_pmap, kva);
 
 	pt_entry_t tmplate = *pte_p;
@@ -4953,7 +4998,13 @@ pmap_page_protect_options_with_flush_range(
 #endif
 			if (remove && (options & PMAP_OPTIONS_COMPRESSOR)) {
 				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu %p, pve_p=%p",
-				    ppnum, ptep_get_iommu(pte_p), pve_p);
+				    ppnum,
+#if defined(B2L)
+				    pte_p,
+#else
+				    ptep_get_iommu(pte_p),
+#endif
+				    pve_p);
 			}
 			goto protect_skip_pve_pass1;
 		}
@@ -6179,6 +6230,8 @@ pmap_construct_pte(
 	pte |= ARM_PTE_AF;
 	return pte;
 }
+
+MARK_AS_PMAP_TEXT static void pmap_phys_write_disable(vm_address_t va);
 
 MARK_AS_PMAP_TEXT kern_return_t
 pmap_enter_options_internal(
@@ -7804,6 +7857,11 @@ pmap_disconnect(
 boolean_t
 pmap_has_managed_page(ppnum_t first, ppnum_t last)
 {
+#if defined(B2L)
+ for(unsigned i=0;i<b2l_owned_ram_count;i++)
+  if(ptoa(first)<b2l_owned_ram[i].base+b2l_owned_ram[i].size && ptoa(last)>=b2l_owned_ram[i].base)return TRUE;
+ return FALSE;
+#else
 	if (ptoa(first) >= vm_last_phys) {
 		return FALSE;
 	}
@@ -7812,6 +7870,7 @@ pmap_has_managed_page(ppnum_t first, ppnum_t last)
 	}
 
 	return TRUE;
+#endif
 }
 
 /*
@@ -12242,6 +12301,9 @@ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
 {
 #if XNU_MONITOR
 	pmap_ppl_lockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
+#elif defined(B2L)
+	/* B2L has no PPL monitor or PPL-owned pages. */
+	#pragma unused(kva, size, ppl_writable)
 #else
 	pmap_ppl_lockdown_pages(kva, size, 0, ppl_writable);
 #endif
@@ -12252,6 +12314,8 @@ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
 {
 #if XNU_MONITOR
 	pmap_ppl_unlockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
+#elif defined(B2L)
+	#pragma unused(kva, size, ppl_writable)
 #else
 	pmap_ppl_unlockdown_pages(kva, size, 0, ppl_writable);
 #endif

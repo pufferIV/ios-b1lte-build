@@ -31,6 +31,9 @@
 #include <libkern/libkern.h>
 #include <kern/debug.h>
 #include <corecrypto/ccdigest.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <corecrypto/ccsha2.h>
+#endif
 
 #if defined(CRYPTO_SHA2)
 
@@ -38,30 +41,50 @@ void
 SHA256_Init(SHA256_CTX *ctx)
 {
 	const struct ccdigest_info *di;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	di = g_crypto_funcs == NULL ? &ccsha256_ltc_di : g_crypto_funcs->ccsha256_di;
+#else
 	di = g_crypto_funcs->ccsha256_di;
+#endif
 
 	/* Make sure the context size for the digest info fits in the one we have */
 	if (ccdigest_di_size(di) > sizeof(SHA256_CTX)) {
 		panic("%s: inconsistent size for SHA256 context", __FUNCTION__);
 	}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	ccdigest_init(di, ctx->ctx);
+#else
 	g_crypto_funcs->ccdigest_init_fn(di, ctx->ctx);
+#endif
 }
 
 void
 SHA256_Update(SHA256_CTX *ctx, const void *data, size_t len)
 {
 	const struct ccdigest_info *di;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	di = g_crypto_funcs == NULL ? &ccsha256_ltc_di : g_crypto_funcs->ccsha256_di;
+#else
 	di = g_crypto_funcs->ccsha256_di;
+#endif
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	ccdigest_update(di, ctx->ctx, len, data);
+#else
 	g_crypto_funcs->ccdigest_update_fn(di, ctx->ctx, len, data);
+#endif
 }
 
 void
 SHA256_Final(void *digest, SHA256_CTX *ctx)
 {
 	const struct ccdigest_info *di;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	di = g_crypto_funcs == NULL ? &ccsha256_ltc_di : g_crypto_funcs->ccsha256_di;
+#else
 	di = g_crypto_funcs->ccsha256_di;
+#endif
 
 	ccdigest_final(di, ctx->ctx, digest);
 }
@@ -103,30 +126,50 @@ void
 SHA512_Init(SHA512_CTX *ctx)
 {
 	const struct ccdigest_info *di;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	di = g_crypto_funcs == NULL ? &ccsha512_ltc_di : g_crypto_funcs->ccsha512_di;
+#else
 	di = g_crypto_funcs->ccsha512_di;
+#endif
 
 	/* Make sure the context size for the digest info fits in the one we have */
 	if (ccdigest_di_size(di) > sizeof(SHA512_CTX)) {
 		panic("%s: inconsistent size for SHA512 context", __FUNCTION__);
 	}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	ccdigest_init(di, ctx->ctx);
+#else
 	g_crypto_funcs->ccdigest_init_fn(di, ctx->ctx);
+#endif
 }
 
 void
 SHA512_Update(SHA512_CTX *ctx, const void *data, size_t len)
 {
 	const struct ccdigest_info *di;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	di = g_crypto_funcs == NULL ? &ccsha512_ltc_di : g_crypto_funcs->ccsha512_di;
+#else
 	di = g_crypto_funcs->ccsha512_di;
+#endif
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	ccdigest_update(di, ctx->ctx, len, data);
+#else
 	g_crypto_funcs->ccdigest_update_fn(di, ctx->ctx, len, data);
+#endif
 }
 
 void
 SHA512_Final(void *digest, SHA512_CTX *ctx)
 {
 	const struct ccdigest_info *di;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	di = g_crypto_funcs == NULL ? &ccsha512_ltc_di : g_crypto_funcs->ccsha512_di;
+#else
 	di = g_crypto_funcs->ccsha512_di;
+#endif
 
 	ccdigest_final(di, ctx->ctx, digest);
 }

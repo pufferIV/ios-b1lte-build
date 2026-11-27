@@ -116,7 +116,12 @@
  */
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 34)
 #else /* defined(ARM_LARGE_MEMORY) */
+#if defined(B2L)
+/* Two extra L2 pages map only the already reserved GOP scanout buffer. */
+#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * B2L_BOOTSTRAP_TABLE_PAGES)
+#else
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
+#endif
 #endif /* defined(ARM_LARGE_MEMORY) */
 
 typedef uint64_t tt_entry_t; /* translation table entry type */

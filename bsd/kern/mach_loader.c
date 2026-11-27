@@ -38,6 +38,9 @@
  */
 
 #include <sys/param.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_early.h>
+#endif
 #include <sys/vnode_internal.h>
 #include <sys/uio.h>
 #include <sys/namei.h>
@@ -1754,6 +1757,15 @@ parse_machfile(
 					break;
 				}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+				/* Development-only unsigned execution. Do not attach an
+				 * unverified cs_blob or mark its VM object signed. */
+				if (!cs_process_global_enforcement()) {
+					printf("B2L CS: signature verification bypassed for %s\n", vp->v_name);
+					ret = LOAD_SUCCESS;
+					break;
+				}
+#endif
 				/* pager -> uip ->
 				 *  load signatures & store in uip
 				 *  set VM object "signed_pages"
@@ -1979,13 +1991,20 @@ parse_machfile(
 				ret = LOAD_FAILURE;
 			}
 #if CONFIG_ENFORCE_SIGNED_CODE
-			if (!(result->csflags & CS_NO_UNTRUSTED_HELPERS)) {
+			if (!(result->csflags & CS_NO_UNTRUSTED_HELPERS)
+#if defined(ARM64_BOARD_CONFIG_B2L)
+			    && cs_process_global_enforcement()
+#endif
+			    ) {
 				ret = LOAD_FAILURE;
 			}
 #endif
 		}
 	}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: parse %s depth=%d result=%d entry=0x%llx\n", vp->v_name, depth, ret, (uint64_t)result->entry_point);
+#endif
 	if (ret == LOAD_BADMACHO && found_xhdr) {
 		ret = LOAD_BADMACHO_UPX;
 	}

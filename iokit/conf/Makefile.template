@@ -249,3 +249,15 @@ do_build_all:: do_all
 
 include $(MakeInc_rule)
 include $(MakeInc_dir)
+
+B2LEntitlements.cpo_CFLAGS_ADD += -mgeneral-regs-only
+
+B2LKeyStore.cpo_CFLAGS_ADD += -mgeneral-regs-only
+b2l_aks_core.o_CFLAGS_ADD += -mgeneral-regs-only
+
+B2LWatchdog.cpo_CFLAGS_ADD += -mgeneral-regs-only
+
+# CPU callbacks can run with IRQs/preemption disabled; never borrow SIMD.
+B2LCPU.cpo_CFLAGS_ADD += -mgeneral-regs-only
+
+B2LAMFI.cpo_CFLAGS_ADD += -mgeneral-regs-only

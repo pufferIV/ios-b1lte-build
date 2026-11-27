@@ -279,6 +279,101 @@ early_random(void)
 	return result;
 }
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* Register the real built-in HMAC-SHA256 DRBG before allocator initialization.
+ * This registers only the kernel PRNG, not unrelated corecrypto services.
+ * Boot entropy validation and entropy health tests remain unchanged. */
+#include <kern/startup.h>
+static LCK_GRP_DECLARE(b2l_prng_group, "b2l-prng");
+static LCK_MTX_DECLARE(b2l_prng_lock, &b2l_prng_group);
+static struct cckprng_ctx b2l_prng_ctx;
+static const struct ccdrbg_nisthmac_custom b2l_prng_custom = {
+	.di = &ccsha256_ltc_di, .strictFIPS = 0,
+};
+static cckprng_getentropy b2l_getentropy;
+static void *b2l_getentropy_arg;
+static unsigned b2l_max_ngens;
+static bool b2l_generators[MAX_CPUS];
+
+static struct ccdrbg_state *b2l_prng_state(struct cckprng_ctx *ctx)
+{
+	return (struct ccdrbg_state *)ctx->drbg_state;
+}
+static void b2l_prng_check(int result)
+{
+	if (result != CCDRBG_STATUS_OK) panic("B2L HMAC DRBG error %d", result);
+}
+static void
+b2l_prng_init_with_getentropy(struct cckprng_ctx *ctx, unsigned max_ngens,
+    size_t seed_nbytes, const void *seed, size_t nonce_nbytes, const void *nonce,
+    cckprng_getentropy getentropy, void *getentropy_arg)
+{
+	assert(max_ngens > 0 && max_ngens <= MAX_CPUS);
+	ccdrbg_factory_nisthmac(&ctx->drbg_info, &b2l_prng_custom);
+	assert(ctx->drbg_info.size <= sizeof(ctx->drbg_state));
+	const char personalization[] = "xnu b2l kernel random";
+	b2l_prng_check(ccdrbg_init(&ctx->drbg_info, b2l_prng_state(ctx), seed_nbytes,
+	    seed, nonce_nbytes, nonce, sizeof(personalization) - 1, personalization));
+	b2l_getentropy = getentropy; b2l_getentropy_arg = getentropy_arg;
+	b2l_max_ngens = max_ngens;
+}
+static void
+b2l_prng_init(struct cckprng_ctx *ctx, size_t seed_nbytes, const void *seed,
+    size_t nonce_nbytes, const void *nonce, cckprng_getentropy getentropy, void *arg)
+{
+	b2l_prng_init_with_getentropy(ctx, MAX_CPUS, seed_nbytes, seed,
+	    nonce_nbytes, nonce, getentropy, arg);
+}
+static void b2l_prng_initgen(struct cckprng_ctx *ctx __unused, unsigned index)
+{
+	lck_mtx_lock(&b2l_prng_lock);
+	assert(index < b2l_max_ngens && !b2l_generators[index]);
+	b2l_generators[index] = true;
+	lck_mtx_unlock(&b2l_prng_lock);
+}
+static void b2l_prng_reseed(struct cckprng_ctx *ctx, size_t size, const void *seed)
+{
+	lck_mtx_lock(&b2l_prng_lock);
+	b2l_prng_check(ccdrbg_reseed(&ctx->drbg_info, b2l_prng_state(ctx), size, seed, 0, NULL));
+	lck_mtx_unlock(&b2l_prng_lock);
+}
+static void b2l_prng_refresh(struct cckprng_ctx *ctx)
+{
+	if (!lck_mtx_try_lock(&b2l_prng_lock)) return;
+	uint8_t entropy[CCKPRNG_ENTROPY_SIZE];
+	size_t size = sizeof(entropy);
+	int32_t samples = b2l_getentropy(&size, entropy, b2l_getentropy_arg);
+	if (samples < 0) panic("B2L PRNG entropy health test failed");
+	/* XNU 12377's SHA512 conditioner requires 512+64 accepted samples. */
+	if (samples >= 512 + 64) {
+		assert(size >= SEED_SIZE && size <= sizeof(entropy));
+		b2l_prng_check(ccdrbg_reseed(&ctx->drbg_info, b2l_prng_state(ctx), size, entropy, 0, NULL));
+	}
+	cc_clear(sizeof(entropy), entropy);
+	lck_mtx_unlock(&b2l_prng_lock);
+}
+static void b2l_prng_generate(struct cckprng_ctx *ctx, unsigned index, size_t size, void *out)
+{
+	assert(size <= CCKPRNG_GENERATE_MAX_NBYTES);
+	lck_mtx_lock(&b2l_prng_lock);
+	assert(index < b2l_max_ngens && b2l_generators[index]);
+	b2l_prng_check(ccdrbg_generate(&ctx->drbg_info, b2l_prng_state(ctx), size, out, 0, NULL));
+	lck_mtx_unlock(&b2l_prng_lock);
+}
+__startup_func static void b2l_prng_startup(void)
+{
+	(void)early_random(); /* Populate boot-derived seeds before registration. */
+	const struct cckprng_funcs funcs = {
+		.init = b2l_prng_init, .initgen = b2l_prng_initgen,
+		.reseed = b2l_prng_reseed, .refresh = b2l_prng_refresh,
+		.generate = b2l_prng_generate, .init_with_getentropy = b2l_prng_init_with_getentropy,
+	};
+	register_and_init_prng(&b2l_prng_ctx, &funcs);
+	kprintf("B2L PRNG: boot-seeded HMAC-SHA256 registered\n");
+}
+STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, b2l_prng_startup);
+#endif
+
 static void
 read_random_generate(uint8_t *buffer, size_t numbytes);
 

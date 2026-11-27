@@ -158,6 +158,92 @@
 /* for entitlement check */
 #include <IOKit/IOBSD.h>
 
+#include <pexpert/arm64/board_config.h>   /* B1L-0155: defines B2L */
+#if defined(B2L)
+/* B1L-0155 (WiFi diagnostic, read only): what wifid writes to its standard error, into the
+ * persistent log. wifid is started with OS_ACTIVITY_DT_MODE=YES (b2l_exec_graphics_diag.h),
+ * so its os_log messages are mirrored there. Only the process named "wifid", only fd 2, only
+ * write/writev; at most 1500 lines a boot. Kill switch: b2l_wifid_log=0. */
+#include <arm64/b2l_diag.h>
+#include <pexpert/pexpert.h>
+static unsigned b2l_wifid_err_lines;
+static bool
+b2l_wifid_err_wanted(struct proc *p, int fd)
+{
+	static int on = -1;
+	if (fd != 2 || b2l_wifid_err_lines >= 1500) {
+		return false;
+	}
+	if (on < 0) {
+		int v = 1;
+		PE_parse_boot_argn("b2l_wifid_log", &v, sizeof(v));
+		on = v ? 1 : 0;
+	}
+	char name[32];
+	proc_name(proc_pid(p), name, sizeof(name));
+	return on && strcmp(name, "wifid") == 0;
+}
+static void
+b2l_wifid_err_lines_out(char *text, size_t n)
+{
+	text[n] = 0;
+	for (char *line = text; *line && b2l_wifid_err_lines < 1500;) {
+		char *end = strchr(line, '\n');
+		if (end) {
+			*end = 0;
+		}
+		for (char *c = line; *c; c++) {
+			if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) {
+				*c = '.';
+			}
+		}
+		if (*line) {
+			b2l_wifid_err_lines++;
+			b2l_diag_record("B2L WIFID| %s\n", line);
+		}
+		if (!end) {
+			break;
+		}
+		line = end + 1;
+	}
+}
+static void
+b2l_wifid_err_write(struct proc *p, int fd, user_addr_t buf, user_size_t len)
+{
+	if (!b2l_wifid_err_wanted(p, fd) || len == 0) {
+		return;
+	}
+	char text[481];
+	size_t n = len < 480 ? (size_t)len : 480;
+	if (copyin(buf, text, n) == 0) {
+		b2l_wifid_err_lines_out(text, n);
+	}
+}
+static void
+b2l_wifid_err_writev(struct proc *p, int fd, user_addr_t iovp, int iovcnt)
+{
+	if (!b2l_wifid_err_wanted(p, fd) || iovcnt <= 0 || !proc_is64bit(p)) {
+		return;
+	}
+	struct user64_iovec iov[8];
+	int cnt = iovcnt < 8 ? iovcnt : 8;
+	if (copyin(iovp, iov, cnt * sizeof(iov[0]))) {
+		return;
+	}
+	char text[481];
+	size_t n = 0;
+	for (int i = 0; i < cnt && n < 480; i++) {
+		size_t take = iov[i].iov_len < 480 - n ? (size_t)iov[i].iov_len : 480 - n;
+		if (take && copyin((user_addr_t)iov[i].iov_base, text + n, take) == 0) {
+			n += take;
+		}
+	}
+	if (n) {
+		b2l_wifid_err_lines_out(text, n);
+	}
+}
+#endif /* B2L */
+
 /* XXX should be in a header file somewhere */
 extern kern_return_t IOBSDGetPlatformUUID(__darwin_uuid_t uuid, mach_timespec_t timeoutp);
 
@@ -700,6 +786,9 @@ write_internal(struct proc *p, int fd, user_addr_t buf, user_size_t nbyte,
 int
 write_nocancel(struct proc *p, struct write_nocancel_args *uap, user_ssize_t *retval)
 {
+#if defined(B2L)
+	b2l_wifid_err_write(p, uap->fd, uap->cbuf, uap->nbyte);
+#endif
 	return write_internal(p, uap->fd, uap->cbuf, uap->nbyte, (off_t)-1, 0,
 	           NULL, retval);
 }
@@ -797,6 +886,9 @@ out:
 int
 writev_nocancel(struct proc *p, struct writev_nocancel_args *uap, user_ssize_t *retval)
 {
+#if defined(B2L)
+	b2l_wifid_err_writev(p, uap->fd, uap->iovp, uap->iovcnt);
+#endif
 	return writev_uio(p, uap->fd, uap->iovp, uap->iovcnt, 0, 0, NULL, retval);
 }
 

@@ -63,6 +63,10 @@
  *	Notification-sending functions.
  */
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_diag.h>
+#include <vm/vm_kern.h>
+#endif
 #include <mach/port.h>
 #include <mach/mach_notify.h>
 #include <kern/ipc_kobject.h>
@@ -180,6 +184,12 @@ ipc_notify_no_senders_kobject(ipc_port_t port, mach_port_mscount_t mscount)
 void
 ipc_notify_send_once_and_unlock(ipc_port_t port)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* Scalar snapshots under the native lock; no extra lock/copy/allocation. */
+	uint64_t diag_key = VM_KERNEL_ADDRPERM((uintptr_t)port);
+	uint64_t diag_context = port->ip_reply_context;
+	uint32_t diag_receiver = ip_get_receiver_name(port);
+#endif
 	/*
 	 * clear any reply context:
 	 * no one will be sending the response b/c we are destroying
@@ -195,6 +205,10 @@ ipc_notify_send_once_and_unlock(ipc_port_t port)
 		ipc_port_release_sonce_and_unlock(port);
 	} else {
 		ip_mq_unlock(port);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		/* Still own the original sonce ref. Only kernel stack data here. */
+		b2l_diag_sonce(diag_key, diag_receiver, diag_context);
+#endif
 		(void)mach_notify_send_once(port);
 	}
 	/* send-once right consumed */

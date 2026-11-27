@@ -76,6 +76,10 @@
  */
 
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_amfi.h"
+#include <arm64/b2l_early.h>
+#endif
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/kernel.h>
@@ -3693,6 +3697,38 @@ csops_copy_token(const void *start, size_t length, user_size_t usize, user_addr_
 	return copyout(start, uaddr, length);
 }
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* Match the native CS_OPS_IDENTITY wire format. Identity is unauthenticated
+ * development metadata, not a statement of signature validity or team trust. */
+static int
+b2l_csops_copy_identity(proc_t process, size_t usize, user_addr_t uaddr)
+{
+	uint8_t header[8] = { 0 };
+	void *identity = NULL;
+	size_t length = 0;
+	int error;
+	if (usize < sizeof(header)) return ERANGE;
+	error = b2l_amfi_proc_copy_identity(process, &identity, &length);
+	if (error) return error;
+	if (!identity || length < 2 || length > 1024 ||
+	    ((const char *)identity)[length - 1] != '\0' ||
+	    strnlen(identity, length) != length - 1) {
+		error = EINVAL;
+		goto done;
+	}
+	uint32_t total = htonl((uint32_t)(sizeof(header) + length));
+	memcpy(header + 4, &total, sizeof(total));
+	error = copyout(header, uaddr, sizeof(header));
+	if (!error) {
+		if (usize < sizeof(header) + length) error = ERANGE;
+		else error = copyout(identity, uaddr + sizeof(header), length);
+	}
+done:
+	if (identity) kfree_data(identity, length);
+	return error;
+}
+#endif
+
 static int
 csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user_addr_t uaudittoken)
 {
@@ -3788,6 +3824,11 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		}
 		if (csproc_get_platform_binary(pt)) {
 			retflags |= CS_PLATFORM_BINARY;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+			/* Development status compatibility for SecTask platform checks.
+			 * Query-only acceptance: no cs_blob or signed VM page is created. */
+			if (b2l_amfi_active()) retflags |= CS_VALID;
+#endif
 		}
 		if (csproc_get_platform_path(pt)) {
 			retflags |= CS_PLATFORM_PATH;
@@ -3798,6 +3839,24 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		}
 		proc_unlock(pt);
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		/* CS_SIGNED means signature presence, not signature validity. MCM
+		 * rejects clients without this bit before asking for their CDHash.
+		 * Read immutable metadata outside proc_lock. This explicit development
+		 * query does not create a cs_blob, signed VM page or trust chain. */
+		if (b2l_amfi_active() && (retflags & CS_PLATFORM_BINARY)) {
+			uint8_t hash[20], type = 0;
+			int metadata_error = b2l_amfi_proc_copy_cdhash(pt, hash, &type);
+			if (!metadata_error) retflags |= CS_SIGNED;
+			proc_t caller = current_proc();
+			if (!strncmp(caller->p_comm, "containermanager", 15)) {
+				static unsigned samples;
+				if (__atomic_fetch_add(&samples, 1, __ATOMIC_RELAXED) < 12)
+					b2l_early_trace("B2L CSSTATUS: caller=%d target=%d flags=0x%x signature_metadata=%d\n",
+					    proc_getpid(caller), proc_getpid(pt), retflags, metadata_error);
+			}
+		}
+#endif
 		if (uaddr != USER_ADDR_NULL) {
 			error = copyout(&retflags, uaddr, sizeof(uint32_t));
 		}
@@ -3872,7 +3931,12 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 			return EINVAL;
 		}
 
-		error = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (b2l_amfi_active())
+			error = b2l_amfi_proc_copy_cdhash(pt, cdhash_info.hash, &cdhash_info.type);
+		else
+#endif
+			error = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
 		proc_rele(pt);
 
 		if (error == 0) {
@@ -3892,7 +3956,12 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 			return EINVAL;
 		}
 
-		error = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (b2l_amfi_active())
+			error = b2l_amfi_proc_copy_cdhash(pt, cdhash_info.hash, &cdhash_info.type);
+		else
+#endif
+			error = vn_getcdhash(tvp, toff, cdhash_info.hash, &cdhash_info.type);
 		proc_rele(pt);
 
 		if (error == 0) {
@@ -3905,6 +3974,21 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		void *start;
 		size_t length;
 		struct cs_blob* blob;
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (b2l_amfi_active()) {
+			/* Existing csops target/access checks ran before this switch.
+			 * Metadata copy owns its storage; no CS_VALID/SIGNED assertion. */
+			void *xml = NULL;
+			size_t xml_length = 0;
+			error = b2l_amfi_proc_copy_xml(pt, &xml, &xml_length);
+			if (!error) {
+				error = csops_copy_token(xml, xml_length, usize, uaddr);
+				kfree_data(xml, xml_length);
+			}
+			goto out;
+		}
+#endif
 
 		proc_lock(pt);
 		if ((proc_getcsflags(pt) & (CS_VALID | CS_DEBUGGED)) == 0) {
@@ -3925,6 +4009,9 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 			goto out;
 		}
 		CS_GenericBlob* xmlblob = NULL;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (!amfi || !amfi->OSEntitlements_get_xml) { error = ENOTSUP; goto out; }
+#endif
 		if (amfi->OSEntitlements_get_xml(osent, &xmlblob)) {
 			start = (void*)xmlblob;
 			length = (size_t)ntohl(xmlblob->length);
@@ -3937,6 +4024,19 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		goto out;
 	}
 	case CS_OPS_DER_ENTITLEMENTS_BLOB: {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (b2l_amfi_active()) {
+			/* Existing target/audit-token checks ran before this switch.
+			 * Original opaque metadata, no signature or trust claim. */
+			void *der = NULL; size_t der_length = 0;
+			error = b2l_amfi_proc_copy_der(pt, &der, &der_length);
+			if (!error) {
+				error = csops_copy_token(der, der_length, usize, uaddr);
+				kfree_data(der, der_length);
+			}
+			goto out;
+		}
+#endif
 		const void *start;
 		size_t length;
 		struct cs_blob* blob;
@@ -3961,6 +4061,9 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 				void* osent = csblob_os_entitlements_get(blob);
 
 				const CS_GenericBlob* transmuted = NULL;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+				if (!amfi->OSEntitlements_get_transmuted) { error = ENOTSUP; goto out; }
+#endif
 				if (amfi->OSEntitlements_get_transmuted(osent, &transmuted)) {
 					start = transmuted;
 					length = (size_t)ntohl(transmuted->length);
@@ -4093,6 +4196,13 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 	}
 	case CS_OPS_IDENTITY:
 	case CS_OPS_TEAMID: {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (ops == CS_OPS_IDENTITY && b2l_amfi_active() &&
+		    !(proc_getcsflags(pt) & CS_SIGNED)) {
+			error = b2l_csops_copy_identity(pt, usize, uaddr);
+			goto out;
+		}
+#endif
 		const char *identity;
 		uint8_t fakeheader[8];
 		uint32_t idlen;
@@ -4193,6 +4303,14 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
 		break;
 	}
 out:
+#if defined(ARM64_BOARD_CONFIG_B2L)
+    if(b2l_amfi_active()&&!strncmp(current_proc()->p_comm,"containermanager",15)){
+        static unsigned queries;
+        if(__atomic_fetch_add(&queries,1,__ATOMIC_RELAXED)<96)
+            b2l_early_trace("B2L MCM-CSOPS: caller=%d target=%d op=%d size=%llu error=%d\n",
+                proc_getpid(current_proc()),proc_getpid(pt),ops,(uint64_t)usize,error);
+    }
+#endif
 	proc_rele(pt);
 	return error;
 }

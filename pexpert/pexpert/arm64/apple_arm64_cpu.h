@@ -37,9 +37,16 @@
  * Defines the core type of the executing CPU.
  */
 __enum_closed_decl(arm64_core_type_t, unsigned int, {
-	E_CORE = MPIDR_CORETYPE_ACC_E,
-	M_CORE = MPIDR_CORETYPE_ACC_M,
-	P_CORE = MPIDR_CORETYPE_ACC_P,
+	#if defined(ARM64_BOARD_CONFIG_B2L)
+        E_CORE = 0,
+        M_CORE = 1,
+        P_CORE = 2,
+        SMP_CORE = 3,
+#else
+        E_CORE = MPIDR_CORETYPE_ACC_E,
+        M_CORE = MPIDR_CORETYPE_ACC_M,
+        P_CORE = MPIDR_CORETYPE_ACC_P,
+#endif
 });
 
 /*
@@ -50,7 +57,10 @@ __enum_closed_decl(arm64_core_type_t, unsigned int, {
 static inline arm64_core_type_t
 arm64_core_type(void)
 {
-#ifdef __arm64__
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* Exynos MPIDR affinity fields do not encode Apple core types. */
+	return SMP_CORE;
+#elif defined(__arm64__)
 	return (arm64_core_type_t)((__builtin_arm_rsr64("MPIDR_EL1") >> MPIDR_CORETYPE_SHIFT) & MPIDR_CORETYPE_MASK);
 #else
 	/**
@@ -111,6 +121,10 @@ static inline const char *
 arm64_core_type_to_string(arm64_core_type_t core_type)
 {
 	switch (core_type) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+        case SMP_CORE:
+                return "SMP-core";
+#endif
 	case E_CORE:
 		return "E-core";
 	case M_CORE:

@@ -29,11 +29,18 @@
 #include <arm64/asm.h>
 #include <arm64/proc_reg.h>
 #include <arm64/machine_machdep.h>
+#include <arm64/b2l_cpu_affinity.h>
 #include <arm64/proc_reg.h>
 #include <pexpert/arm64/board_config.h>
 #include <mach_assert.h>
 #include <machine/asm.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* Exynos does not implement Apple's SoC-specific implementation registers. */
+.macro APPLY_TUNABLES midr, tmp1, tmp2
+.endmacro
+#else
 #include <arm64/tunables/tunables.s>
+#endif
 #include <arm64/exception_asm.h>
 
 #if __ARM_KERNEL_PROTECT__
@@ -41,6 +48,73 @@
 #endif /* __ARM_KERNEL_PROTECT__ */
 
 
+
+
+#if defined(B2L)
+/* Stackless bitmap text. PC-relative iso_font addressing works while executing
+ * at physical addresses and again through the identity bootstrap map. */
+.macro B2L_BOOT_TEXT text, ypos
+	ldr x9, [x20, #40]
+	and x9, x9, #~3
+	cbz x9, .Lb2l_text_end\@
+	ldr x10, [x20, #56]
+	ldr x11, [x20, #64]
+	cmp x11, #800
+	b.lo .Lb2l_text_end\@
+	ldr x4, [x20, #72]
+	cmp x4, #(\ypos + 48)
+	b.lo .Lb2l_text_end\@
+	mov x15, #2
+	cmp x11, #1200
+	b.lo .Lb2l_scale_ready\@
+	mov x15, #3
+.Lb2l_scale_ready\@:
+	mov x4, #\ypos
+	madd x14, x4, x10, x9
+	add x14, x14, #96
+	adrp x12, EXT(iso_font)@page
+	add x12, x12, EXT(iso_font)@pageoff
+	adr x13, .Lb2l_text_string\@
+.Lb2l_text_char\@:
+	ldrb w11, [x13], #1
+	cbz w11, .Lb2l_text_finished\@
+	add x11, x12, x11, lsl #4
+	mov x16, #16
+	mov x4, x14
+.Lb2l_text_glyph_row\@:
+	ldrb w17, [x11], #1
+	mov x5, x15
+.Lb2l_text_scale_y\@:
+	mov x6, x4
+	mov x18, #0
+.Lb2l_text_glyph_col\@:
+	lsr x8, x17, x18
+	and w8, w8, #1
+	neg w8, w8
+	mov x7, x15
+.Lb2l_text_scale_x\@:
+	str w8, [x6], #4
+	subs x7, x7, #1
+	b.ne .Lb2l_text_scale_x\@
+	add x18, x18, #1
+	cmp x18, #8
+	b.lo .Lb2l_text_glyph_col\@
+	add x4, x4, x10
+	subs x5, x5, #1
+	b.ne .Lb2l_text_scale_y\@
+	subs x16, x16, #1
+	b.ne .Lb2l_text_glyph_row\@
+	add x14, x14, x15, lsl #5
+	b .Lb2l_text_char\@
+.Lb2l_text_finished\@:
+	dsb sy
+	b .Lb2l_text_end\@
+.Lb2l_text_string\@:
+	.asciz "\text"
+	.p2align 2
+.Lb2l_text_end\@:
+.endmacro
+#endif
 
 .macro MSR_VBAR_EL1_X0
 #if defined(KERNEL_INTEGRITY_KTRR)
@@ -98,6 +172,70 @@
  *	x20 - Boot args pointer
  *	x21 - CPU data pointer
  */
+#if defined(B2L)
+.macro B2L_CPU_INDEX logical, scratch, reject
+    mrs \scratch, MIDR_EL1
+    ubfx \scratch, \scratch, #24, #8
+    cmp \scratch, #0x53
+    b.eq .Lb2l_index_m4\@
+    cmp \scratch, #0x41
+    b.ne \reject
+    mrs \logical, MPIDR_EL1
+    ubfx \scratch, \logical, #16, #8
+    cbnz \scratch, \reject
+    ubfx \scratch, \logical, #32, #8
+    cbnz \scratch, \reject
+    tst \logical, #0xff
+    b.ne \reject
+    ubfx \logical, \logical, #8, #8
+    cmp \logical, #6
+    b.hs \reject
+    mrs \scratch, MIDR_EL1
+    ubfx \scratch, \scratch, #4, #12
+    cmp \logical, #4
+    b.hs .Lb2l_index_a75\@
+    cmp \scratch, #B2L_A55_PART
+    b.ne \reject
+    b .Lb2l_index_done\@
+.Lb2l_index_a75\@:
+    cmp \scratch, #B2L_A75_PART
+    b.ne \reject
+    b .Lb2l_index_done\@
+.Lb2l_index_m4\@:
+    mrs \logical, MPIDR_EL1
+    ubfx \scratch, \logical, #16, #8
+    cbnz \scratch, \reject
+    ubfx \scratch, \logical, #32, #8
+    cbnz \scratch, \reject
+    and \logical, \logical, #0xffff
+    sub \logical, \logical, #0x100
+    cmp \logical, #2
+    b.hs \reject
+    add \logical, \logical, #6
+    mrs \scratch, MIDR_EL1
+    ubfx \scratch, \scratch, #4, #12
+    cmp \scratch, #B2L_M4_PART
+    b.ne \reject
+.Lb2l_index_done\@:
+.endmacro
+
+.macro B2L_SMP_STAGE value
+    B2L_CPU_INDEX x17, x16, .Lb2l_stage_done\@
+    adrp x16, EXT(b2l_smp_mailbox)@page
+    add x16, x16, EXT(b2l_smp_mailbox)@pageoff
+    add x16, x16, x17, lsl #7
+    str lr, [x16, #8]
+    str x0, [x16, #16]
+    mov x17, sp
+    str x17, [x16, #24]
+    mov x17, #\value
+    str x17, [x16]
+    dc civac, x16
+    dsb sy
+.Lb2l_stage_done\@:
+.endmacro
+#endif
+
 	.text
 	.align 12
 	.globl EXT(LowResetVectorBase)
@@ -127,7 +265,9 @@ LEXT(LowResetVectorBase)
 LEXT(reset_vector)
 	// Preserve x0 for start_first_cpu, if called
 	// Unlock the core for debugging
+#if !defined(B2L)
 	msr		OSLAR_EL1, xzr
+#endif
 	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
 
 #if !(defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR))
@@ -139,11 +279,21 @@ LEXT(reset_vector)
 
 
 
+#if defined(B2L)
+    B2L_SMP_STAGE 3
+#endif
 	// Process reset handlers
 	adrp	x19, EXT(ResetHandlerData)@page			// Get address of the reset handler data
 	add		x19, x19, EXT(ResetHandlerData)@pageoff
 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
-#if HAS_CLUSTER
+#if defined(B2L)
+    /* MIDR distinguishes ARM raw0x100 from M4 raw0x100. */
+    B2L_CPU_INDEX x0, x15, Lb2l_secondary_bad_affinity
+    cmp x0, #6
+    b.lo Lb2l_reset_id_ready
+    add x0, x0, #250 /* logical6/7 -> firmware0x100/0x101 */
+Lb2l_reset_id_ready:
+#elif HAS_CLUSTER
 	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
 #else
 	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
@@ -162,6 +312,9 @@ Lnext_cpu_data_entry:
 	b.eq	Lskip_cpu_reset_handler				// Not found
 	b		Lcheck_cpu_data_entry	// loop
 Lfound_cpu_data_entry:
+#if defined(B2L)
+    B2L_SMP_STAGE 4
+#endif
 
 #ifdef APPLEEVEREST
 	/*
@@ -289,6 +442,51 @@ LEXT(LowExceptionVectorBase)
 LEXT(bootstrap_instructions)
 
 #endif /* defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR) */
+#if defined(B2L)
+/* Legacy PSCI CPU_ON physical entry: x0 is context, not boot_args.
+ * The proven S-Boot conduit enters secondaries at EL1. Do not reconfigure
+ * EL2 or firmware traps: unexpected entry levels stop before touching state.
+ * LowResetVectorBase resolves physical CPU data using MPIDR and XNU's
+ * already-published ResetHandlerData and cpu_reset_handler.
+ */
+	.align 2
+	.globl EXT(b2l_secondary_entry)
+LEXT(b2l_secondary_entry)
+	msr DAIFSet, #0xf
+	mrs x1, CurrentEL
+	cmp x1, #4
+	b.ne Lb2l_secondary_bad_el
+    /* Explicit EL1 affinity and MIDR gate, before CPU-data lookup.
+     * ARM and M4 expose different affinity layouts; raw0x100 overlaps. */
+    B2L_CPU_INDEX x1, x17, Lb2l_secondary_bad_affinity
+    cbz x1, Lb2l_secondary_bad_affinity
+Lb2l_part_accepted:
+    B2L_SMP_STAGE 1
+	msr SPSel, #1
+	B2L_SMP_STAGE 2
+	b EXT(LowResetVectorBase)
+Lb2l_secondary_bad_affinity:
+    adrp x16, EXT(b2l_smp_mailbox)@page
+    add x16, x16, EXT(b2l_smp_mailbox)@pageoff
+    mrs x17, MPIDR_EL1
+    and x17, x17, #0xffff
+    str x17, [x16, #64]
+    mrs x17, MIDR_EL1
+    str x17, [x16, #72]
+    mov x17, #254
+    str x17, [x16, #80]
+    add x17, x16, #64 /* identity/reject live in the second64-byte line */
+    dc civac, x17
+    dsb sy
+Lb2l_affinity_park:
+    wfe
+    b Lb2l_affinity_park
+Lb2l_secondary_bad_el:
+	B2L_SMP_STAGE 255
+	wfe
+	b Lb2l_secondary_bad_el
+#endif
+
 	.align 2
 	.globl EXT(resume_idle_cpu)
 LEXT(resume_idle_cpu)
@@ -299,6 +497,9 @@ LEXT(resume_idle_cpu)
 	.align 2
 	.globl EXT(start_cpu)
 LEXT(start_cpu)
+#if defined(B2L)
+    B2L_SMP_STAGE 5
+#endif
 	adrp	lr, EXT(arm_init_cpu)@page
 	add		lr, lr, EXT(arm_init_cpu)@pageoff
 	b		start_cpu
@@ -467,12 +668,44 @@ start_cpu:
 	.globl EXT(start_first_cpu)
 LEXT(start_first_cpu)
 
-	// Unlock the core for debugging
-	msr		OSLAR_EL1, xzr
-	msr		DAIFSet, #(DAIFSC_ALL)				// Disable all interrupts
-
 	mov		x20, x0
 	mov		x21, #0
+
+#if defined(B2L)
+	// First proof is before ANY system-register access.  Exynos security
+	// firmware may trap optional debug-register writes (including OSLAR).
+	// A large green rectangle appears near the bottom, outside the EFI log.
+	// x9..x14 are scratch; boot_args.Video starts at byte 40 in ABI v2.
+	ldr		x9, [x20, #40]
+	and		x9, x9, #~3
+	cbz		x9, Lb2l_entry_marker_done
+	ldr		x10, [x20, #56]
+	ldr		x11, [x20, #72]           // framebuffer height
+	sub		x11, x11, #96
+	mul		x11, x11, x10
+	add		x9, x9, x11
+	add		x9, x9, #32               // x=8, 32bpp
+	mov		w11, #0xff00              // green 128x64 entry marker
+	mov		x12, #64
+Lb2l_entry_marker_row:
+	mov		x13, #128
+Lb2l_entry_marker_pixel:
+	str		w11, [x9], #4
+	subs	x13, x13, #1
+	b.ne	Lb2l_entry_marker_pixel
+	sub		x9, x9, #512
+	add		x9, x9, x10
+	subs	x12, x12, #1
+	b.ne	Lb2l_entry_marker_row
+	dsb		sy
+Lb2l_entry_marker_done:
+	B2L_BOOT_TEXT "XNU ENTRY", 336
+#else
+	// Optional debug unlock on Apple platforms only.  There is no debug
+	// hardware dependency in the B2L first-boot path.
+	msr		OSLAR_EL1, xzr
+#endif
+	msr		DAIFSet, #(DAIFSC_ALL)     // Disable all interrupts
 
 	// Set low reset vector before attempting any loads
 	adrp	x0, EXT(LowExceptionVectorBase)@page
@@ -536,7 +769,11 @@ LEXT(start_first_cpu)
 	mov		x0, #(ARM_TTE_EMPTY)				// Load invalid entry template
 	mov		x1, x25								// Start at V=P pagetable root
 	mov		x2, #(TTE_PGENTRIES)				// Load number of entries per page
+#if defined(B2L)
+	mov x2, #(TTE_PGENTRIES * B2L_BOOTSTRAP_TABLE_PAGES)
+#else
 	lsl		x2, x2, #2							// Shift by 2 for num entries on 4 pages
+#endif
 
 Linvalidate_bootstrap:							// do {
 	str		x0, [x1], #(1 << TTE_SHIFT)			//   Invalidate and advance
@@ -619,6 +856,67 @@ Lkernelcache_base_found:
 	/* Setup the KVA bootstrap mapping */
 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
+
+
+#if defined(B2L)
+	/* Map only the firmware-provided GOP scanout as device memory in TTBR0.
+	 * This does not expose its reserved pages as normal/allocatable RAM.
+	 * At most two additional L2 tables are needed for a <=32 MiB span. */
+	ldr x0, [x20, #40]
+	and x0, x0, #~3
+	cbz x0, Lb2l_fb_map_done
+	ldr x4, [x20, #56]
+	ldr x5, [x20, #72]
+	mul x4, x4, x5
+	cbz x4, Lb2l_fb_map_done
+	adds x4, x4, x0
+	b.cs Lb2l_fb_map_done
+	MOV64 x6, (ARM_TT_L2_SIZE - 1)
+	adds x4, x4, x6
+	b.cs Lb2l_fb_map_done
+	and x4, x4, #ARM_TTE_BLOCK_L2_MASK
+	and x0, x0, #ARM_TTE_BLOCK_L2_MASK
+	// Rounded blocks must remain inside the original DisplayReserved guard.
+	MOV64 x6, B2L_FB_RESERVED_BASE
+	cmp x0, x6
+	b.lo Lb2l_fb_map_done
+	MOV64 x6, (B2L_FB_RESERVED_BASE + B2L_FB_RESERVED_SIZE)
+	cmp x4, x6
+	b.hi Lb2l_fb_map_done
+	sub x5, x4, x0
+	MOV64 x6, (32 * 1024 * 1024)
+	cmp x5, x6
+	b.hi Lb2l_fb_map_done
+	lsr x6, x4, #39
+	cbnz x6, Lb2l_fb_map_done
+Lb2l_fb_map_block:
+	lsr x6, x0, #ARM_TT_L1_SHIFT
+	and x6, x6, #(TTE_PGENTRIES - 1)
+	add x6, x1, x6, lsl #TTE_SHIFT
+	ldr x7, [x6]
+	cbnz x7, Lb2l_fb_l2_exists
+	add x2, x2, PGBYTES
+	MOV64 x12, (PGBYTES * B2L_BOOTSTRAP_TABLE_PAGES)
+	add x12, x12, x25
+	cmp x2, x12
+	b.hs Lb2l_fb_map_done
+	orr x7, x2, #(ARM_TTE_TYPE_TABLE | ARM_TTE_VALID)
+	str x7, [x6]
+Lb2l_fb_l2_exists:
+	and x8, x7, #ARM_TTE_TABLE_MASK
+	and x9, x0, #ARM_TT_L2_INDEX_MASK
+	lsr x9, x9, #ARM_TT_L2_SHIFT
+	add x9, x8, x9, lsl #TTE_SHIFT
+	MOV64 x11, (ARM_TTE_TYPE_BLOCK | ARM_TTE_VALID | ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY) | ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE) | ARM_TTE_BLOCK_PNX | ARM_TTE_BLOCK_NX)
+	orr x11, x11, x0
+	str x11, [x9]
+	MOV64 x11, ARM_TT_L2_SIZE
+	add x0, x0, x11
+	cmp x0, x4
+	b.lo Lb2l_fb_map_block
+Lb2l_fb_map_done:
+	B2L_BOOT_TEXT "MMU PREP", 384
+#endif
 
 	/* Ensure TTEs are visible */
 	dsb		ish
@@ -752,6 +1050,13 @@ common_start:
 	MSR_SCTLR_EL1_X0
 	isb		sy
 
+#if defined(B2L)
+	B2L_SMP_STAGE 6
+	cbnz x21, Lb2l_secondary_mmu_text_done
+	B2L_BOOT_TEXT "MMU ON", 432
+Lb2l_secondary_mmu_text_done:
+#endif
+
 #if !VMAPPLE
 	MOV64	x1, SCTLR_EL1_DEFAULT
 	cmp		x0, x1
@@ -813,6 +1118,9 @@ common_start:
 	mov	lr, x21
 #endif
 
+#if defined(B2L)
+	B2L_BOOT_TEXT "ENTER C", 480
+#endif
 	// Return to arm_init()
 	ret
 
@@ -834,6 +1142,9 @@ Ltrampoline:
 	.align 2
 arm_init_tramp:
 	ARM64_JUMP_TARGET
+#if defined(B2L)
+	B2L_SMP_STAGE 7
+#endif
 	/* On a warm boot, the full kernel translation table is initialized in
 	 * addition to the bootstrap tables. The layout is as follows:
 	 *
@@ -870,6 +1181,9 @@ arm_init_tramp:
 	bl		EXT(phystokv)
 
 	mov		lr, x19
+#if defined(B2L)
+	B2L_SMP_STAGE 8
+#endif
 
 	/* Return to arm_init() */
 	ret

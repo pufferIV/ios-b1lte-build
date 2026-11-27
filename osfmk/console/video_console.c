@@ -102,6 +102,9 @@
 
 #include <pexpert/pexpert.h>
 #include <sys/kdebug.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_early.h>
+#endif
 
 #include "iso_font.c"
 #if defined(XNU_TARGET_OS_OSX)
@@ -150,7 +153,13 @@ static uint32_t gc_buffer_size;
 
 
 LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* Early serial output does not attach the graphical console. Control paths
+ * still need real locks before IOKit can release or pause the display. */
+static LCK_TICKET_DECLARE(vcputc_lock, &vconsole_lck_grp);
+#else
 static lck_ticket_t vcputc_lock;
+#endif
 
 
 #define VCPUTC_LOCK_INIT()                              \
@@ -472,8 +481,10 @@ static void
 gc_initialize(struct vc_info * info)
 {
 	if (gc_initialized == FALSE) {
-		/* Init our lock */
+		/* B2L initializes this lock once at the standard LOCKS startup. */
+#if !defined(ARM64_BOARD_CONFIG_B2L)
 		VCPUTC_LOCK_INIT();
+#endif
 
 		gc_initialized = TRUE;
 	}
@@ -1293,6 +1304,19 @@ static int vc_rendered_char_size = 0;
 #define REN_MAX_DEPTH   32
 static unsigned char vc_rendered_char[ISO_CHAR_HEIGHT * ((REN_MAX_DEPTH / 8) * ISO_CHAR_WIDTH)];
 
+/* XNU's built-in font is 8x16 regardless of the boot video UI scale.
+ * Expand actual glyph pixels and ALL cell geometry for B2L high-DPI panels.
+ * Non-B2L platforms retain their original dimensions and rendering paths. */
+#if defined(ARM64_BOARD_CONFIG_B2L)
+static unsigned int vc_b2l_text_scale = 1;
+#define VC_CHAR_WIDTH (ISO_CHAR_WIDTH * vc_b2l_text_scale)
+#define VC_CHAR_HEIGHT (ISO_CHAR_HEIGHT * vc_b2l_text_scale)
+#else
+#define VC_CHAR_WIDTH ISO_CHAR_WIDTH
+#define VC_CHAR_HEIGHT ISO_CHAR_HEIGHT
+#endif
+
+
 #if defined(XNU_TARGET_OS_OSX)
 #define CONFIG_VC_PROGRESS_METER_SUPPORT        1
 #endif /* XNU_TARGET_OS_OSX */
@@ -1336,7 +1360,7 @@ vc_clear_screen(unsigned int xx, unsigned int yy, unsigned int scrreg_top,
 		return;
 	}
 
-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
 	rowline = vinfo.v_rowscanbytes >> 2;
 	rowlongs = vinfo.v_rowbytes >> 2;
 
@@ -1611,6 +1635,39 @@ vc_paint_char_32(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
 	}
 }
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+static void
+vc_b2l_paint_char_scaled(unsigned int xx, unsigned int yy, unsigned char ch, int attrs)
+{
+	/* Render from the original bitmap so early boot works before the
+	 * optional rendered-font allocation. Replicate every pixel in X/Y. */
+	const unsigned char *glyph = iso_font + ch * ISO_CHAR_HEIGHT;
+	for (unsigned int y = 0; y < ISO_CHAR_HEIGHT; ++y) {
+		unsigned int bits = glyph[y];
+		if (attrs & ATTR_BOLD) {
+			bits |= bits << 1;
+		}
+		if ((attrs & ATTR_UNDER) && y == ISO_CHAR_HEIGHT - 1) {
+			bits = 0xff;
+		}
+		if (attrs & ATTR_REVERSE) {
+			bits ^= 0xff;
+		}
+		for (unsigned int dy = 0; dy < vc_b2l_text_scale; ++dy) {
+			uint32_t *row = (uint32_t *)(vinfo.v_baseaddr +
+			    (yy * VC_CHAR_HEIGHT + y * vc_b2l_text_scale + dy) * vinfo.v_rowbytes +
+			    xx * VC_CHAR_WIDTH * sizeof(uint32_t));
+			for (unsigned int x = 0; x < ISO_CHAR_WIDTH; ++x) {
+				uint32_t color = (bits & (1U << x)) ? vc_color_fore : vc_color_back;
+				for (unsigned int dx = 0; dx < vc_b2l_text_scale; ++dx) {
+					*row++ = color;
+				}
+			}
+		}
+	}
+}
+#endif
+
 static void
 vc_paint_char(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
     unsigned char ch_previous, int attrs_previous)
@@ -1618,6 +1675,12 @@ vc_paint_char(unsigned int xx, unsigned int yy, unsigned char ch, int attrs,
 	if (!vinfo.v_depth) {
 		return;
 	}
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (vinfo.v_depth == 32 && vc_b2l_text_scale > 1) {
+		vc_b2l_paint_char_scaled(xx, yy, ch, attrs);
+		return;
+	}
+#endif
 
 	switch (vinfo.v_depth) {
 	case 8:
@@ -1701,16 +1764,16 @@ static void
 vc_reverse_cursor(unsigned int xx, unsigned int yy)
 {
 	uint32_t *where;
-	int line, col;
+	unsigned int line, col;
 
 	if (!vinfo.v_depth) {
 		return;
 	}
 
 	where = (uint32_t*)(vinfo.v_baseaddr +
-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
-	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
+	    (yy * VC_CHAR_HEIGHT * vinfo.v_rowbytes) +
+	    (xx * VC_CHAR_WIDTH * ((vinfo.v_depth + 7) / 8)));
+	for (line = 0; line < VC_CHAR_HEIGHT; line++) {
 		switch (vinfo.v_depth) {
 		case 8:
 			where[0] = ~where[0];
@@ -1722,7 +1785,7 @@ vc_reverse_cursor(unsigned int xx, unsigned int yy)
 			}
 			break;
 		case 32:
-			for (col = 0; col < 8; col++) {
+			for (col = 0; col < VC_CHAR_WIDTH; col++) {
 				where[col] = ~where[col];
 			}
 			break;
@@ -1740,7 +1803,29 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
 		return;
 	}
 
-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* The generic video_scroll helpers multiply a byte pointer difference
+	 * by four again. Use explicit physical-row byte counts on B2L; copying
+	 * bottom-to-top for downward scrolling preserves overlapping rows. */
+	if (vinfo.v_depth == 32) {
+		if (num <= 0 || scrreg_bottom <= scrreg_top ||
+		    scrreg_bottom > vinfo.v_rows || (unsigned int)num >= scrreg_bottom - scrreg_top) {
+			return;
+		}
+		unsigned int rows = (scrreg_bottom - scrreg_top - num) * VC_CHAR_HEIGHT;
+		unsigned int first = scrreg_top * VC_CHAR_HEIGHT;
+		unsigned int delta = num * VC_CHAR_HEIGHT;
+		for (unsigned int row = 0; row < rows; ++row) {
+			unsigned int y = first + rows - 1 - row;
+			void *src = (void *)(vinfo.v_baseaddr + y * vinfo.v_rowbytes);
+			void *dst = (void *)(vinfo.v_baseaddr + (y + delta) * vinfo.v_rowbytes);
+			memmove(dst, src, vinfo.v_rowscanbytes);
+		}
+		return;
+	}
+#endif
+
+	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
 	rowline = vinfo.v_rowbytes >> 2;
 	rowscanline = vinfo.v_rowscanbytes >> 2;
 
@@ -1751,7 +1836,7 @@ vc_scroll_down(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
 	i = (scrreg_bottom - scrreg_top) - num;
 
 	while (i-- > 0) {
-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
+		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
 			/*
 			 * Only copy what is displayed
 			 */
@@ -1774,7 +1859,29 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
 		return;
 	}
 
-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* The generic video_scroll helpers multiply a byte pointer difference
+	 * by four again. Use explicit physical-row byte counts on B2L; copying
+	 * bottom-to-top for downward scrolling preserves overlapping rows. */
+	if (vinfo.v_depth == 32) {
+		if (num <= 0 || scrreg_bottom <= scrreg_top ||
+		    scrreg_bottom > vinfo.v_rows || (unsigned int)num >= scrreg_bottom - scrreg_top) {
+			return;
+		}
+		unsigned int rows = (scrreg_bottom - scrreg_top - num) * VC_CHAR_HEIGHT;
+		unsigned int first = scrreg_top * VC_CHAR_HEIGHT;
+		unsigned int delta = num * VC_CHAR_HEIGHT;
+		for (unsigned int row = 0; row < rows; ++row) {
+			unsigned int y = first + row;
+			void *src = (void *)(vinfo.v_baseaddr + (y + delta) * vinfo.v_rowbytes);
+			void *dst = (void *)(vinfo.v_baseaddr + y * vinfo.v_rowbytes);
+			memmove(dst, src, vinfo.v_rowscanbytes);
+		}
+		return;
+	}
+#endif
+
+	linelongs = vinfo.v_rowbytes * (VC_CHAR_HEIGHT >> 2);
 	rowline = vinfo.v_rowbytes >> 2;
 	rowscanline = vinfo.v_rowscanbytes >> 2;
 
@@ -1784,7 +1891,7 @@ vc_scroll_up(int num, unsigned int scrreg_top, unsigned int scrreg_bottom)
 	i = (scrreg_bottom - scrreg_top) - num;
 
 	while (i-- > 0) {
-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
+		for (line = 0; line < VC_CHAR_HEIGHT; line++) {
 			/*
 			 * Only copy what is displayed
 			 */
@@ -1836,7 +1943,11 @@ static int8_t                   vc_uiscale = 1;
 vc_progress_user_options        vc_progress_options;
 vc_progress_user_options        vc_user_options;
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+static SIMPLE_LOCK_DECLARE(vc_progress_lock, 0);
+#else
 decl_simple_lock_data(, vc_progress_lock);
+#endif
 
 #if defined(XNU_TARGET_OS_OSX)
 static int                      vc_progress_withmeter = 3;
@@ -2782,8 +2893,14 @@ gc_pause( boolean_t pause, boolean_t graphics_now )
 static void
 vc_initialize(__unused struct vc_info * vinfo_p)
 {
-	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
-	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* 1440-pixel beyond2lte GOP: 24x48 cells (60 columns).  A 1080/800
+	 * wide firmware mode uses 16x32 cells; tiny fallback modes stay 8x16. */
+	vc_b2l_text_scale = vinfo.v_depth != 32 ? 1 :
+	    (vinfo.v_width >= 1200 ? 3 : (vinfo.v_width >= 800 ? 2 : 1));
+#endif
+	vinfo.v_rows = vinfo.v_height / VC_CHAR_HEIGHT;
+	vinfo.v_columns = vinfo.v_width / VC_CHAR_WIDTH;
 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
 	vc_uiscale = vinfo.v_scale;
 	if (vc_uiscale > kMaxProgressData) {
@@ -3057,6 +3174,25 @@ vcattach(void)
 {
 	vm_initialized = TRUE;
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* Attach the real control/backend state without acquiring, clearing or
+	 * replaying the screen. The serial sink retains its early text history.
+	 * Reuse the bounded final mapping rather than map the GOP a second time. */
+	PE_Video early_video = PE_state.video;
+	early_video.v_baseAddr = b2l_early_virtual();
+	if (early_video.v_baseAddr == 0) {
+		panic("B2L console attach: early framebuffer unavailable");
+	}
+	early_video.v_offset = 0;
+	initialize_screen(&early_video, kPETextMode);
+	/* The early serial renderer already owns this scanout. Preserve it when
+	 * kernel_bootstrap_thread performs the initial acquire. A later explicit
+	 * release/acquire still follows the ordinary display-control lifecycle. */
+	gc_acquired = TRUE;
+	kprintf("B2L console: display controls attached; early history preserved\n");
+	return;
+#endif
+
 #if defined(CONFIG_VC_PROGRESS_METER_SUPPORT)
 	const boot_args * bootargs  = (typeof(bootargs))PE_state.bootArgs;
 
@@ -3077,7 +3213,10 @@ vcattach(void)
 	vc_progress_meter_end   = kProgressMeterEnd;
 #endif /* defined(__x86_64__ */
 #endif /* defined(CONFIG_VC_PROGRESS_METER_SUPPORT) */
+	/* B2L progress lock also belongs to standard LOCKS startup. */
+#if !defined(ARM64_BOARD_CONFIG_B2L)
 	simple_lock_init(&vc_progress_lock, 0);
+#endif
 
 	if (gc_graphics_boot == FALSE) {
 		long index;

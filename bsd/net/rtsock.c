@@ -2500,6 +2500,18 @@ sysctl_rtsock SYSCTL_HANDLER_ARGS
 	if (w.w_tmem != NULL) {
 		kfree_data_sized_by(w.w_tmem, w.w_tmemsize);
 	}
+#if defined(B2L)
+	/* B1L-0158: configd's interface list (getifaddrs = NET_RT_IFLIST2): does it get one, and how big */
+	if (w.w_op == NET_RT_IFLIST || w.w_op == NET_RT_IFLIST2) {
+		static unsigned said;
+		char who[32] = "?";
+		proc_selfname(who, sizeof(who));
+		if (strcmp(__unsafe_null_terminated_from_indexable(who), "configd") == 0 && said++ < 20) {
+			printf("B2L RTSOCK: configd op %d af %u -> error %d, %lld bytes%s\n", w.w_op, af, error,
+			    (long long)req->oldidx, req->oldptr == USER_ADDR_NULL ? " (size query)" : "");
+		}
+	}
+#endif
 	return error;
 }
 

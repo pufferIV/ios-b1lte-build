@@ -19,6 +19,14 @@ include $(MakeInc_def)
 CFLAGS+= -include meta_features.h -DLIBKERN_KERNEL_PRIVATE -DOSALLOCDEBUG=1
 SFLAGS+= -include meta_features.h
 
+ifeq ($(CURRENT_MACHINE_CONFIG),B2L)
+B2L_AES_ROOT = $(SRCROOT)/libkern/crypto/b2l_bearssl
+B2L_AES_OBJECTS = b2l_aes.o b2l_aes_ct.o b2l_aes_ct_enc.o b2l_aes_ct_dec.o b2l_aes_ct_cbcenc.o b2l_aes_ct_cbcdec.o
+$(foreach object,$(B2L_AES_OBJECTS) b2l_md5.o,$(eval $(object)_INCFLAGS = -I$(B2L_AES_ROOT)/inc -I$(B2L_AES_ROOT)/src))
+$(foreach object,$(B2L_AES_OBJECTS) corecrypto_aes.o b2l_md5.o corecrypto_md5.o,$(eval $(object)_CFLAGS_ADD += -mgeneral-regs-only))
+endif
+
+
 # Runtime support functions don't interact well with LTO (9294679)
 stack_protector.o_CFLAGS_ADD += $(CFLAGS_NOLTO_FLAG)
 

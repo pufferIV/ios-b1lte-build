@@ -1,3 +1,6 @@
+#if defined(B2L)
+#include <pexpert/arm64/b2l_ram.h>
+#endif
 /*
  * Copyright (c) 2020 Apple Inc. All rights reserved.
  *
@@ -74,7 +77,11 @@ extern pmap_paddr_t vm_first_phys, vm_last_phys;
 static inline bool
 pa_valid(pmap_paddr_t pa)
 {
-	return (pa >= vm_first_phys) && (pa < vm_last_phys);
+	#if defined(B2L)
+ return b2l_managed_pa(pa);
+#else
+ return (pa >= vm_first_phys) && (pa < vm_last_phys);
+#endif
 }
 
 /**
@@ -98,7 +105,11 @@ pa_valid(pmap_paddr_t pa)
 static inline unsigned int
 pa_index(pmap_paddr_t pa)
 {
-	return (unsigned int)atop(pa - vm_first_phys);
+	#if defined(B2L)
+ unsigned idx=b2l_managed_index(pa);assert(idx!=~0u);return idx;
+#else
+ return (unsigned int)atop(pa - vm_first_phys);
+#endif
 }
 
 /* See the definition of pv_head_table for more information. */
@@ -2084,4 +2095,15 @@ extern void pmap_flush_noncoherent_page(pmap_paddr_t paddr);
 extern unsigned int pmap_wcrt_on_non_dram_count_get(void);
 extern void pmap_wcrt_on_non_dram_count_increment_atomic(void);
 #endif /* DEBUG || DEVELOPMENT */
+
+/* Inverse of pa_index; B2L's indices omit physical holes. */
+static inline pmap_paddr_t b2l_pai_to_pa(unsigned pai)
+{
+#if defined(B2L)
+ pmap_paddr_t pa=b2l_managed_pa_for_index(pai);assert(pa);return pa;
+#else
+ return vm_first_phys+(pmap_paddr_t)ptoa(pai);
+#endif
+}
+
 #endif /* _ARM_PMAP_PMAP_DATA_H_ */

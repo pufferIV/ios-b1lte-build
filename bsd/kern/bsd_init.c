@@ -700,6 +700,10 @@ bsd_init(void)
 	/* Initialize the file systems. */
 	bsd_init_kprintf("calling vfsinit\n");
 	vfsinit();
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	extern void b2l_hfs_register(void);
+	b2l_hfs_register();
+#endif
 
 #if CONFIG_PROC_UUID_POLICY
 	/* Initial proc_uuid_policy subsystem */
@@ -947,6 +951,12 @@ bsd_init(void)
 		if (require_rootauth) {
 			/* enforce sealedness */
 			int autherr = VNOP_IOCTL(rootvnode, FSIOC_KERNEL_ROOTAUTH, NULL, 0, vfs_context_kernel());
+#if defined(ARM64_BOARD_CONFIG_B2L)
+			extern int b2l_hfs_root_unsealed(dev_t, vnode_t);
+			if (autherr && b2l_hfs_root_unsealed(rootdev, rootvnode)) {
+				printf("B2L HFS: development root is unsealed (authentication error %d)\n", autherr);
+			} else
+#endif
 			if (autherr) {
 				panic("rootvp not authenticated after mounting");
 			}
@@ -1105,6 +1115,13 @@ bsdinit_task(void)
 
 	bsd_init_kprintf("bsd_do_post - done");
 
+	/* HFS root is mounted and its journal replayed; no EL0 has run yet. */
+#if defined(B2L)
+	extern void b2l_native_cache_before_init(void);
+	b2l_native_cache_before_init();
+	extern void b2l_persona_before_init(void);
+	b2l_persona_before_init();
+#endif
 	load_init_program(p);
 	lock_trace = 1;
 }
@@ -1125,6 +1142,12 @@ bsd_autoconf(void)
 			(*pi->ps_func)(pi->ps_count);
 		}
 	}
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* Native read-only UFS discovery; does not change root selection. */
+	extern void b2l_ufs_disk_init(void);
+	b2l_ufs_disk_init();
+#endif
 
 	return IOKitBSDInit();
 }

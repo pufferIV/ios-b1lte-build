@@ -65,6 +65,9 @@ extern "C" {
 
 extern dev_t mdevadd(int devid, uint64_t base, unsigned int size, int phys);
 extern dev_t mdevlookup(int devid);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+extern "C" int b2l_ufs_root_device(dev_t *);
+#endif
 extern void mdevremoveall(void);
 extern int mdevgetrange(int devid, uint64_t *base, uint64_t *size);
 extern void di_root_ramfile(IORegistryEntry * entry);
@@ -798,6 +801,28 @@ IOFindBSDRoot( char * rootName, unsigned int rootNameSize,
 //
 //	Now check if we are trying to root on a memory device
 //
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!strcmp(rdBootVar, "b2l-system") || !strcmp(rdBootVar, "b2l-userdata") ||
+	    !strncmp(rdBootVar, "b2lufs0p", sizeof("b2lufs0p") - 1)) {
+		dev_t nativeRoot;
+		int error = b2l_ufs_root_device(&nativeRoot);
+		if (error) panic("B2L UFS: requested HFS root unavailable: %d", error);
+		char nativeName[32];
+		snprintf(nativeName, sizeof(nativeName), "b2lufs0p%u", minor(nativeRoot));
+		if (strcmp(rdBootVar, "b2l-system") && strcmp(rdBootVar, "b2l-userdata") &&
+		    strcmp(rdBootVar, nativeName)) {
+			panic("B2L UFS: rd names a device other than the selected validated root");
+		}
+		OSSafeReleaseNULL(matching);
+		strlcpy(rootName, nativeName, rootNameSize);
+		*root = nativeRoot;
+		*oflags = 0;
+		IOLog("BSD root: %s, major %d, minor %d (native HFS root)\n",
+		    rootName, major(*root), minor(*root));
+		goto iofrootx;
+	}
+#endif
 
 	if ((rdBootVar[0] == 'm') && (rdBootVar[1] == 'd') && (rdBootVar[3] == 0)) {
 		dchar = xchar = rdBootVar[2];                                                   /* Get the actual device */
@@ -1564,6 +1589,13 @@ IOCurrentTaskHasStringEntitlement(const char *entitlement, const char *value)
 extern "C" boolean_t
 IOTaskHasStringEntitlement(task_t task, const char *entitlement, const char *value)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION ||
+	    !amfi->OSEntitlements.queryEntitlementStringWithProc) {
+		return false;
+	}
+#endif
+
 	if (task == NULL) {
 		task = current_task();
 	}
@@ -1607,6 +1639,13 @@ IOCurrentTaskHasEntitlement(const char *entitlement)
 extern "C" boolean_t
 IOTaskHasEntitlement(task_t task, const char *entitlement)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION ||
+	    !amfi->OSEntitlements.queryEntitlementBooleanWithProc) {
+		return false;
+	}
+#endif
+
 	if (task == NULL) {
 		task = current_task();
 	}
@@ -1635,6 +1674,17 @@ IOTaskHasEntitlement(task_t task, const char *entitlement)
 extern "C" boolean_t
 IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *value)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (value) *value = 0;
+#endif
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION ||
+	    !amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc) {
+		return false;
+	}
+#endif
+
 	void *entitlement_object = NULL;
 
 	if (task == NULL) {
@@ -1659,7 +1709,11 @@ IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *valu
 	if (ret != KERN_SUCCESS) {
 		return false;
 	}
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (entitlement_object == NULL) return false;
+#else
 	assert(entitlement_object != NULL);
+#endif
 
 	OSObject *os_object = (OSObject*)entitlement_object;
 	OSNumber *os_number = OSDynamicCast(OSNumber, os_object);
@@ -1684,6 +1738,13 @@ IOCurrentTaskGetEntitlement(const char *entitlement)
 extern "C" char*
 IOTaskGetEntitlement(task_t task, const char *entitlement)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION ||
+	    !amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc) {
+		return NULL;
+	}
+#endif
+
 	void *entitlement_object = NULL;
 	char *return_value = NULL;
 
@@ -1709,7 +1770,11 @@ IOTaskGetEntitlement(task_t task, const char *entitlement)
 	if (ret != KERN_SUCCESS) {
 		return NULL;
 	}
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (entitlement_object == NULL) return NULL;
+#else
 	assert(entitlement_object != NULL);
+#endif
 
 	OSObject *os_object = (OSObject*)entitlement_object;
 	OSString *os_string = OSDynamicCast(OSString, os_object);
@@ -1726,6 +1791,10 @@ IOTaskGetEntitlement(task_t task, const char *entitlement)
 extern "C" boolean_t
 IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION) return false;
+#endif
+
 	if (task == NULL) {
 		task = current_task();
 	}
@@ -1740,7 +1809,11 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
 		return false;
 	}
 
-	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+	kern_return_t ret = KERN_NOT_SUPPORTED;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (amfi->OSEntitlements.queryEntitlementBooleanWithProc)
+#endif
+	ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
 		proc,
 		entitlement);
 	if (ret == KERN_SUCCESS) {
@@ -1749,6 +1822,9 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
 
 	/* Check for the presence of an object */
 	void *entitlement_object = NULL;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc) return false;
+#endif
 	ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
 		proc,
 		entitlement,
@@ -1756,7 +1832,11 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
 	if (ret != KERN_SUCCESS) {
 		return false;
 	}
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (entitlement_object == NULL) return false;
+#else
 	assert(entitlement_object != NULL);
+#endif
 
 	OSObject *os_object = (OSObject*)entitlement_object;
 
@@ -1817,6 +1897,11 @@ IOVnodeGetBooleanEntitlement(
 	const char *entitlement,
 	bool *value)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!value) return false;
+	*value = false;
+#endif
+
 	OSObject * obj;
 	off_t offset = (off_t)off;
 
@@ -1840,6 +1925,11 @@ IOVnodeGetBooleanEntitlement(
 extern boolean_t
 IOVnodeGetIntegerEntitlement(struct vnode *vnode, int64_t off, const char *entitlement, uint64_t *value)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!value) return false;
+	*value = 0;
+#endif
+
 	OSObject *obj;
 	boolean_t ret = false;
 	off_t offset = (off_t)off;

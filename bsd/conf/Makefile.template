@@ -44,6 +44,20 @@ CFLAGS+= -include meta_features.h -DDRIVER_PRIVATE \
         -Warray-bounds-pointer-arithmetic
 SFLAGS+= -include meta_features.h
 
+# Only B2L embeds the immutable OSS pthread provider; other targets use a kext.
+ifeq ($(CURRENT_MACHINE_CONFIG),B2L)
+B2L_PTHREAD_ROOT = $(SRCROOT)/bsd/pthread/b2l_libpthread
+B2L_PTHREAD_INC = -I$(B2L_PTHREAD_ROOT) -I$(B2L_PTHREAD_ROOT)/private -I$(B2L_PTHREAD_ROOT)/include
+b2l_pthread_init.o_INCFLAGS = $(B2L_PTHREAD_INC)
+b2l_pthread_support.o_INCFLAGS = $(B2L_PTHREAD_INC)
+b2l_pthread_synch.o_INCFLAGS = $(B2L_PTHREAD_INC)
+
+# Compile the real HFS sources with their kext KPI header view.
+B2L_HFS_ROOT = $(SRCROOT)/bsd/b2l_hfs
+B2L_HFS_OBJS = BTree.o BTreeAllocate.o BTreeMiscOps.o BTreeNodeOps.o BTreeNodeReserve.o BTreeScanner.o BTreeTreeOps.o BTreeWrapper.o CatalogUtilities.o FileExtentMapping.o FileIDsServices.o MacOSStubs.o UnicodeWrappers.o VolumeAllocation.o hfs_attrlist.o hfs_btreeio.o hfs_catalog.o hfs_chash.o hfs_cnode.o hfs_cprotect.o hfs_endian.o hfs_extents.o hfs_fsinfo.o hfs_hotfiles.o hfs_journal.o hfs_link.o hfs_lookup.o hfs_notification.o hfs_quota.o hfs_readwrite.o hfs_resize.o hfs_search.o hfs_vfsops.o hfs_vfsutils.o hfs_vnops.o hfs_xattr.o rangelist.o b2l_hfs_iokit.o
+$(foreach o,$(B2L_HFS_OBJS),$(eval $(o)_CFLAGS_ADD += -include $(B2L_HFS_ROOT)/b2l_hfs_compat.h -I$(B2L_HFS_ROOT) -I$(B2L_HFS_ROOT)/upstream -I$(B2L_HFS_ROOT)/upstream/core))
+endif
+
 #
 # Directories for mig generated files
 #
@@ -646,3 +660,16 @@ do_build_all:: do_all
 
 include $(MakeInc_rule)
 include $(MakeInc_dir)
+
+b2l_amfi.o_CFLAGS_ADD += -mgeneral-regs-only
+b2l_amfi_metadata.o_CFLAGS_ADD += -mgeneral-regs-only
+
+b2l_ufs_aux.o_CFLAGS_ADD += -mgeneral-regs-only
+
+# Called from the B2L EL0 exception path through a narrow BSD-side bridge.
+$(foreach o,b2l_pacga_siphash.o siphash.o,$(eval $(o)_CFLAGS_ADD += -mgeneral-regs-only))
+
+# Cache code can run during exception-driven learning; no SIMD state use.
+$(foreach o,b2l_native_cache.o b2l_cache_core.o CacheHfs.o CacheSha.o,$(eval $(o)_CFLAGS_ADD += -mgeneral-regs-only))
+
+b2l_persona_seed.o_CFLAGS_ADD += -mgeneral-regs-only

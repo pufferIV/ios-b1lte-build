@@ -552,11 +552,18 @@ PE_create_console(void)
 	 */
 	check_for_panic_log();
 
+#if defined(B2L)
+	/* Research target: preserve the inherited display controller mode and
+	 * use XNU's normal text renderer.  There is no AppleCLCD/GPU driver. */
+	PE_initialize_console(&PE_state.video, kPETextMode);
+	PE_initialize_console(NULL, kPEAcquireScreen);
+#else
 	if (PE_state.video.v_display) {
 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
 	} else {
 		PE_initialize_console(&PE_state.video, kPETextMode);
 	}
+#endif
 }
 
 int

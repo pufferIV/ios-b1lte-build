@@ -1,3 +1,6 @@
+#if defined(B2L)
+#include <pexpert/arm64/b2l_ram.h>
+#endif
 /*
  * Copyright (c) 2007-2011 Apple Inc. All rights reserved.
  *
@@ -25,6 +28,8 @@
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
+
+#include <arm64/b2l_early.h>
 
 #include <mach_kdp.h>
 #include <debug.h>
@@ -366,7 +371,9 @@ typedef struct {
 	vm_size_t len;
 } ptov_table_entry;
 
-#if HAS_MTE
+#if defined(B2L)
+#define PTOV_TABLE_SIZE (B2L_RAM_MAX_RANGES + 8)
+#elif HAS_MTE
 #define PTOV_TABLE_SIZE 9
 #else /* HAS_MTE */
 #define PTOV_TABLE_SIZE 8
@@ -419,6 +426,19 @@ phystokv_range(pmap_paddr_t pa, vm_size_t *max_len)
 	}
 	return pa - gPhysBase + gVirtBase;
 }
+
+#if defined(B2L)
+/* Physical I-cache operations must use the remapped aperture, including low
+ * banks. Keep each operation inside one actually owned physical range. */
+extern void InvalidatePoU_IcacheRegion(vm_offset_t,size_t);
+void b2l_invalidate_icache_phys(pmap_paddr_t pa,unsigned length)
+{
+ while(length){vm_size_t part=length;vm_map_address_t va=phystokv_range(pa,&part);
+  if(!part)panic("B2L RAM: empty I-cache translation");
+  InvalidatePoU_IcacheRegion(va,part);pa+=part;length-=(unsigned)part;
+ }
+}
+#endif
 
 vm_offset_t
 ml_static_vtop(vm_offset_t va)
@@ -1010,7 +1030,13 @@ arm_vm_page_granular_helper(vm_offset_t start, vm_offset_t _end, vm_offset_t va,
 		va &= ~ARM_TT_L2_OFFMASK;
 		pa = va - gVirtBase + gPhysBase - pa_offset;
 
-		if (pa >= real_avail_end) {
+		#if defined(B2L)
+        pmap_paddr_t map_end=b2l_ram_range_end(b2l_owned_ram,b2l_owned_ram_count,start-gVirtBase+gPhysBase-pa_offset);
+        if (!map_end) return;
+#else
+        pmap_paddr_t map_end=real_avail_end;
+#endif
+        if (pa >= map_end) {
 			return;
 		}
 
@@ -1037,10 +1063,14 @@ arm_vm_page_granular_helper(vm_offset_t start, vm_offset_t _end, vm_offset_t va,
 		}
 
 		vm_offset_t len = _end - va;
-		if ((pa + len) > real_avail_end) {
-			_end -= (pa + len - real_avail_end);
+		if ((pa + len) > map_end) {
+			_end -= (pa + len - map_end);
 		}
-		assert((start - gVirtBase + gPhysBase - pa_offset) >= gPhysBase);
+		#if defined(B2L)
+        assert(b2l_ram_contains_range(b2l_owned_ram,b2l_owned_ram_count,start-gVirtBase+gPhysBase-pa_offset,_end-start));
+#else
+        assert((start - gVirtBase + gPhysBase - pa_offset) >= gPhysBase);
+#endif
 
 		/* Round up to the nearest PAGE_SIZE boundary when creating mappings:
 		 * PAGE_SIZE may be a multiple of ARM_PGBYTES, and we don't want to leave
@@ -1140,7 +1170,11 @@ arm_vm_page_granular_prot(vm_offset_t start, unsigned long size, pmap_paddr_t pa
 
 			tte2 = arm_kva_to_tte(align_start);
 
-			if ((pa >= gPhysBase) && (pa < real_avail_end)) {
+			#if defined(B2L)
+            if(b2l_ram_contains_range(b2l_owned_ram,b2l_owned_ram_count,pa,ARM_TT_L2_SIZE)) {
+#else
+            if ((pa >= gPhysBase) && (pa < real_avail_end)) {
+#endif
 				tmplate = (pa & ARM_TTE_BLOCK_L2_MASK) | ARM_TTE_TYPE_BLOCK
 				    | ARM_TTE_VALID | ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_NX
 				    | ARM_TTE_BLOCK_AP(pte_prot_APX) | ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY)
@@ -1639,6 +1673,13 @@ arm_vm_physmap_init(boot_args *args)
 	arm_vm_physmap_slide(temp_ptov_table, (args->topOfKernelData - gPhysBase + gVirtBase),
 	    real_avail_end - args->topOfKernelData, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
 
+#if defined(B2L)
+ for(unsigned i=0;i<b2l_owned_ram_count;i++){
+  if(b2l_owned_ram[i].base==args->physBase)continue;
+  arm_vm_physmap_slide(temp_ptov_table,b2l_owned_ram[i].base-gPhysBase+gVirtBase,
+   b2l_owned_ram[i].size,AP_RWNA,ARM64_GRANULE_ALLOW_BLOCK);
+ }
+#endif
 	assert((temp_ptov_table[ptov_index - 1].va + temp_ptov_table[ptov_index - 1].len) <= physmap_end);
 
 	// Sort in descending order of segment length.  LUT traversal is linear, so largest (most likely used)
@@ -1807,6 +1848,66 @@ init_ptpages(tt_entry_t *tt, vm_map_address_t start, vm_map_address_t end, bool 
 #define ARM64_PHYSMAP_SLIDE_RANGE (1ULL << 30) // 1 GB
 #define ARM64_PHYSMAP_SLIDE_MASK  (ARM64_PHYSMAP_SLIDE_RANGE - 1)
 
+#if defined(B2L)
+/* This virtual window is already excluded from the VM allocator by
+ * pmap_virtual_region(3): VM_MIN_KERNEL_ADDRESS .. LOW_GLOBAL_BASE_ADDRESS.
+ * It maps only the existing firmware GOP. No physical RAM guard is changed. */
+#define B2L_EARLY_FB_VA (LOW_GLOBAL_BASE_ADDRESS - (32ULL * 1024 * 1024))
+static vm_offset_t
+b2l_map_early_framebuffer(void)
+{
+	uint64_t physical, length;
+	if (!b2l_early_range(&physical, &length)) return 0;
+	uint64_t page_base = physical & ~ARM_TT_L2_OFFMASK;
+	uint64_t offset = physical - page_base;
+	uint64_t span = (offset + length + ARM_TT_L2_OFFMASK) & ~ARM_TT_L2_OFFMASK;
+	if (page_base < B2L_FB_RESERVED_BASE ||
+	    page_base + span > B2L_FB_RESERVED_BASE + B2L_FB_RESERVED_SIZE ||
+	    span > 32ULL * 1024 * 1024 || B2L_EARLY_FB_VA < VM_MIN_KERNEL_ADDRESS ||
+	    B2L_EARLY_FB_VA + span > LOW_GLOBAL_BASE_ADDRESS) {
+		panic("B2L console: framebuffer does not fit reserved virtual window");
+	}
+	init_ptpages(cpu_tte, B2L_EARLY_FB_VA, B2L_EARLY_FB_VA + span, TRUE,
+	    ARM_TTE_TABLE_AP(ARM_TTE_TABLE_AP_USER_NA));
+	for (uint64_t done = 0; done < span; done += ARM_TT_L2_SIZE) {
+		vm_map_address_t va = B2L_EARLY_FB_VA + done;
+		tt_entry_t l1 = cpu_tte[L1_TABLE_T1_INDEX(va, TCR_EL1_BOOT)];
+		tt_entry_t *l2 = (tt_entry_t *)phystokv(l1 & ARM_TTE_TABLE_MASK);
+		tt_entry_t *entry = &l2[(va & ARM_TT_L2_INDEX_MASK) >> ARM_TT_L2_SHIFT];
+		if (*entry != ARM_TTE_EMPTY) panic("B2L console: framebuffer VA is already mapped");
+		*entry = (page_base + done) | ARM_TTE_VALID | ARM_TTE_TYPE_BLOCK |
+		    ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY) |
+		    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE) |
+		    ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_PNX | ARM_TTE_BLOCK_NX;
+	}
+	__asm__ volatile("dsb ishst" ::: "memory");
+	return B2L_EARLY_FB_VA + offset;
+}
+#endif
+
+#if defined(B2L)
+struct b2l_ram_range b2l_owned_ram[B2L_RAM_MAX_RANGES];
+unsigned b2l_owned_ram_count;
+unsigned long long b2l_owned_ram_bytes;
+static void b2l_ram_init(boot_args *args)
+{
+ DTEntry chosen;const void *raw=NULL;unsigned int size=0;
+ if(SecureDTLookupEntry(NULL,"/chosen",&chosen)!=kSuccess ||
+    SecureDTGetProperty(chosen,"b2l,owned-ram-v1",&raw,&size)!=kSuccess ||
+    !size || size%sizeof(struct b2l_ram_range) || size>sizeof(b2l_owned_ram))
+  panic("B2L RAM: missing or oversized EFI-owned range list");
+ b2l_owned_ram_count=size/sizeof(struct b2l_ram_range);
+ memcpy(b2l_owned_ram,raw,size);
+ if(PAGE_SIZE!=B2L_RAM_PAGE || b2l_ram_validate(b2l_owned_ram,b2l_owned_ram_count,args->physBase,args->memSize))
+  panic("B2L RAM: invalid EFI-owned range list");
+ b2l_owned_ram_bytes=b2l_ram_bytes(b2l_owned_ram,b2l_owned_ram_count);
+ pmap_first_pnum=(ppnum_t)atop(b2l_owned_ram[0].base);
+ if(args->memSizeActual!=b2l_owned_ram_bytes)panic("B2L RAM: total differs from boot_args");
+ b2l_early_trace("B2L RAM: owned=%llu MiB ranges=%u primary=%llu MiB\n",b2l_owned_ram_bytes>>20,b2l_owned_ram_count,args->memSize>>20);
+ for(unsigned i=0;i<b2l_owned_ram_count;i++)b2l_early_trace("B2L RAM RANGE: %u PA=0x%llx bytes=0x%llx\n",i,b2l_owned_ram[i].base,b2l_owned_ram[i].size);
+}
+#endif
+
 void
 arm_vm_init(uint64_t memory_size, boot_args * args)
 {
@@ -1825,6 +1926,9 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	 */
 	gVirtBase = args->virtBase;
 	gPhysBase = args->physBase;
+#if defined(B2L)
+	b2l_ram_init(args);
+#endif
 #if KASAN
 	real_phys_size = args->memSize + (shadow_ptop - shadow_pbase);
 #else
@@ -1895,6 +1999,10 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	/* add the KASAN stolen memory to the physmap */
 	dynamic_memory_begin = static_memory_end + (shadow_ptop - shadow_pbase);
 #else
+#if defined(B2L)
+ static_memory_end += b2l_owned_ram_bytes - args->memSize;
+ physmap_end += b2l_owned_ram_bytes - args->memSize;
+#endif
 	dynamic_memory_begin = static_memory_end;
 #endif
 #if XNU_MONITOR
@@ -2161,14 +2269,27 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	kasan_init();
 #endif /* KASAN */
 
+#if defined(B2L)
+	b2l_early_mark(8, "installing final framebuffer mapping");
+	vm_offset_t b2l_fb_alias = b2l_map_early_framebuffer();
+	b2l_early_mark(9, "switching kernel translation tables");
+#endif
 	arm_vm_physmap_init(args);
 	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
+#if defined(B2L)
+	if (b2l_fb_alias != 0) b2l_early_relocate(b2l_fb_alias);
+#endif
 
+#if !defined(B2L)
 	ml_enable_monitor();
+#endif
 
 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
 
 	flush_mmu_tlb();
+#if defined(B2L)
+	b2l_early_mark(12, "bootstrap TTBR0 removed");
+#endif
 	kva_active = TRUE;
 	// global table pointers may need to be different due to physical aperture remapping
 	cpu_tte = (tt_entry_t*)(phystokv(cpu_ttep));
@@ -2221,6 +2342,9 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 		flush_mmu_tlb();
 	}
 
+#if defined(B2L)
+ mem_size=b2l_owned_ram_bytes; /* aperture/avail_end remain the primary span */
+#endif
 	sane_size = mem_size - (avail_start - gPhysBase);
 	max_mem = mem_size;
 	vm_kernel_slid_base = segLOWESTTEXT;
@@ -2265,7 +2389,13 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
     }
 #endif
 #endif
+#if defined(B2L)
+	b2l_early_mark(13, "calling pmap_bootstrap");
+#endif
 	pmap_bootstrap(dynamic_memory_begin);
+#if defined(B2L)
+	b2l_early_mark(14, "pmap_bootstrap complete");
+#endif
 
 	disable_preemption();
 

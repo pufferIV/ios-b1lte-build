@@ -2,6 +2,9 @@
 #include <libkern/crypto/md5.h>
 #include <kern/debug.h>
 #include <corecrypto/ccdigest.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_md5.h"
+#endif
 
 static uint64_t
 getCount(MD5_CTX *ctx)
@@ -40,6 +43,9 @@ MD5ToDi(const struct ccdigest_info *di, MD5_CTX *md5_ctx, struct ccdigest_ctx *d
 void
 MD5Init(MD5_CTX *ctx)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!g_crypto_funcs) { b2l_md5_init(ctx); return; }
+#endif
 	const struct ccdigest_info *di = g_crypto_funcs->ccmd5_di;
 	ccdigest_di_decl(di, di_ctx);
 
@@ -51,6 +57,9 @@ MD5Init(MD5_CTX *ctx)
 void
 MD5Update(MD5_CTX *ctx, const void *data, unsigned int len)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!g_crypto_funcs) { b2l_md5_update(ctx, data, len); return; }
+#endif
 	const struct ccdigest_info *di = g_crypto_funcs->ccmd5_di;
 	ccdigest_di_decl(di, di_ctx);
 
@@ -62,6 +71,9 @@ MD5Update(MD5_CTX *ctx, const void *data, unsigned int len)
 void
 MD5Final(unsigned char digest[MD5_DIGEST_LENGTH], MD5_CTX *ctx)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!g_crypto_funcs) { b2l_md5_final(digest, ctx); return; }
+#endif
 	const struct ccdigest_info *di = g_crypto_funcs->ccmd5_di;
 	ccdigest_di_decl(di, di_ctx);
 

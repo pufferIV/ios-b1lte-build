@@ -27,6 +27,9 @@
 #include <sys/kdebug.h>
 #include <sys/sysent.h>
 #include <sys/sysproto.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_diag.h>
+#endif
 #include <sys/kauth.h>
 #include <sys/bitstring.h>
 
@@ -177,9 +180,15 @@ unix_syscall(
 	}
 #endif /* CONFIG_DEBUG_SYSCALL_REJECTION */
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+    b2l_diag_wait("syscall",code,get_saved_state_reg(state,0),get_saved_state_reg(state,1));
+#endif
 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+    b2l_diag_syscall(code,error,(const uint64_t*)uthread->uu_arg);
+#endif
 
 #if CONFIG_MACF
 skip_syscall:

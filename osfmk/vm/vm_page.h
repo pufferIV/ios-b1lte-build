@@ -87,7 +87,11 @@
 #else
 #define XNU_VM_HAS_DELAYED_PAGES        0
 #define XNU_VM_HAS_LOPAGE               0
+#if defined(B2L)
+#define XNU_VM_HAS_LINEAR_PAGES_ARRAY   0
+#else
 #define XNU_VM_HAS_LINEAR_PAGES_ARRAY   1
+#endif
 #endif
 
 

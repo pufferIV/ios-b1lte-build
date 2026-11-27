@@ -37,6 +37,10 @@
 #include <san/kasan.h>
 #include <arm/pmap.h>
 #include <arm64/speculation.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_early.h>
+#include <arm64/b2l_arm64e_compat.h>
+#endif
 
 #undef copyin
 #undef copyout
@@ -434,17 +438,31 @@ copyin(const user_addr_t user_addr, void *kernel_addr, vm_size_t nbytes)
 int
 copyin_atomic32(const user_addr_t user_addr, uint32_t *kernel_addr)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	static unsigned samples;
+	bool trace = b2l_arm64e_compat_enabled() && samples < 2;
+	if (trace) { ++samples; b2l_early_trace("B2L COPY32: validate begin address=0x%llx\n", user_addr); }
+#endif
 	vm_map_t map = current_thread()->map;
 	int result = copy_validate(map, user_addr, (uintptr_t)kernel_addr, 4,
 	    COPYIO_IN | COPYIO_ATOMIC);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (trace) b2l_early_trace("B2L COPY32: validate result=%d\n", result);
+#endif
 	if (__improbable(result)) {
 		return result;
 	}
 
 	user_addr_t guarded_user_addr = copy_ensure_address_space_spec(map, user_addr);
-
-	return WRAP_COPYIO(USER_ACCESS_READ, map,
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (trace) b2l_early_trace("B2L COPY32: scalar load begin PAN=%u SCTLR=0x%llx\n", __builtin_arm_rsr("pan"), __builtin_arm_rsr64("sctlr_el1"));
+#endif
+	result = WRAP_COPYIO(USER_ACCESS_READ, map,
 	           _copyin_atomic32(guarded_user_addr, kernel_addr));
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (trace) b2l_early_trace("B2L COPY32: scalar load result=%d PAN=%u\n", result, __builtin_arm_rsr("pan"));
+#endif
+	return result;
 }
 
 #if HAS_MTE

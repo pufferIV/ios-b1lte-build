@@ -43,6 +43,7 @@
 #include <os/atomic_private.h>
 
 #include <machine/machine_routines.h>
+#include <pexpert/arm64/board_config.h>   /* B1L-0278: defines B2L */
 
 #define KTRC KDBG_RELEASE
 
@@ -82,7 +83,14 @@ sched_realtime_timebase_init(void)
 	uint64_t abstime;
 
 	/* smallest rt computation (50 us) */
+#if defined(B2L)
+	/* B1L-0278 (audio): the S10's counter runs at 26 MHz, not 24: 50 us is 1300 ticks here, and iOS's HAL
+	 * asks its I/O thread for 1200 ticks (50 us of an iPhone), so thread_policy_set failed, the I/O thread
+	 * never went realtime and no sound ever started (0277). 40 us = 1040 ticks lets 1200 through. */
+	clock_interval_to_absolutetime_interval(40, NSEC_PER_USEC, &abstime);
+#else
 	clock_interval_to_absolutetime_interval(50, NSEC_PER_USEC, &abstime);
+#endif
 	assert((abstime >> 32) == 0 && (uint32_t)abstime != 0);
 	min_rt_quantum = (uint32_t)abstime;
 

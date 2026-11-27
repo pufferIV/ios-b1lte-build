@@ -1425,6 +1425,24 @@ sched_clutch_bucket_group_destroy(
  *
  * Initialize the sched_clutch when the thread group is being created
  */
+#if defined(B2L) && CONFIG_SCHED_EDGE
+/* No Apple CLPC provider exists on this board. Seed native Edge preferences
+ * by QoS, keeping binding, priority inheritance, runqueues and spill logic.
+ * P=Samsung M4, M=Cortex-A75, E=Cortex-A55. Only the explicit IO-storage
+ * group prefers A75. The system group is shared with userspace services. */
+static pset_id_t
+b2l_sched_initial_preferred_pset(sched_bucket_t bucket, bool storage_group)
+{
+    pset_type_t desired = bucket == TH_BUCKET_SHARE_BG ? PSET_AMP_E :
+        (storage_group || bucket == TH_BUCKET_SHARE_UT) ? PSET_AMP_M : PSET_AMP_P;
+    for (pset_id_t i = 0; i < sched_num_psets; ++i) {
+        if (pset_array[i] && pset_array[i]->pset_type == desired) return i;
+    }
+    /* Restricted CPU configurations must not invent a nonexistent pset. */
+    return sched_boot_pset->pset_id;
+}
+#endif
+
 void
 sched_clutch_init_with_thread_group(
 	sched_clutch_t clutch,
@@ -1435,6 +1453,10 @@ sched_clutch_init_with_thread_group(
 	/* Initialize all the clutch buckets */
 	for (uint32_t i = 0; i < TH_BUCKET_SCHED_MAX; i++) {
 		sched_clutch_bucket_group_init(&(clutch->sc_clutch_groups[i]), clutch, i);
+#if defined(B2L) && CONFIG_SCHED_EDGE
+        os_atomic_store(&clutch->sc_clutch_groups[i].scbg_preferred_pset,
+            b2l_sched_initial_preferred_pset(i, thread_group_id(tg) == THREAD_GROUP_IO_STORAGE), relaxed);
+#endif
 	}
 
 	/* Grouping specific fields */
@@ -5018,7 +5040,12 @@ sched_edge_shared_rsrc_migrate_possible(thread_t thread, processor_set_t preferr
  * happens at quantum expiration, which should allow cheaper
  * operations at other callsites to win the race.
  */
+#if defined(B2L)
+/* 8 CPUs need only16 bits; retain atomic publication without 128-bit CAS. */
+typedef uint64_t sched_edge_stp_registry_t;
+#else
 typedef unsigned __int128 sched_edge_stp_registry_t;
+#endif
 _Atomic sched_edge_stp_registry_t sched_edge_stir_the_pot_global_registry = 0LL;
 #define SESTP_BITS_PER_CORE (2)
 #define SESTP_BIT_POS(cpu_id) ((sched_edge_stp_registry_t)(cpu_id * SESTP_BITS_PER_CORE))
@@ -5038,9 +5065,27 @@ __enum_decl(sched_edge_stp_state_t, uint8_t, {
 static_assert(SCHED_EDGE_STP_MAX <= bits_mask(SESTP_BITS_PER_CORE),
     "Per-core stir-the-pot request state must fit in per-core bits");
 
+#if defined(B2L) && OS_ATOMIC_USE_LLSC
+/* Compute the candidate outside the exclusive transaction. The candidate
+ * scan reads other atomic state and may clobber an LL/SC reservation. A real
+ * compare-exchange retry keeps the full state transition atomic on ARMv8.0. */
+#define SCHED_STP_RMW_LOOP(p, ov, nv, m, ...) ({ \
+    int _result = 0; \
+    ov = os_atomic_load(p, relaxed); \
+    do { \
+        __VA_ARGS__; \
+        _result = os_atomic_cmpxchgv(p, ov, nv, &ov, m); \
+    } while (!_result); \
+    _result; \
+})
+#define SCHED_STP_RMW_GIVE_UP(...) ({ __VA_ARGS__; break; })
+#else
 #if OS_ATOMIC_USE_LLSC
 #error "Expecting CAS implementation of os_atomic_rmw_loop()"
-#endif /* OS_ATOMIC_USE_LLSC */
+#endif
+#define SCHED_STP_RMW_LOOP os_atomic_rmw_loop
+#define SCHED_STP_RMW_GIVE_UP os_atomic_rmw_loop_give_up
+#endif
 
 static cpumap_t sched_edge_p_core_map = 0ULL;
 static cpumap_t sched_edge_non_p_core_map = 0ULL;
@@ -5108,7 +5153,7 @@ sched_edge_stir_the_pot_try_trigger_swap(thread_t thread)
 	sched_edge_stp_registry_t old_registry, new_registry, intermediate_registry;
 	sched_edge_stp_state_t self_state;
 	/* BEGIN IGNORE CODESTYLE */
-	os_atomic_rmw_loop(&sched_edge_stir_the_pot_global_registry,
+	SCHED_STP_RMW_LOOP(&sched_edge_stir_the_pot_global_registry,
 	    old_registry, new_registry, relaxed, {
 		swap_cpu = -1;
 		self_state = SESTP_EXTRACT_STATE(old_registry, self_cpu);
@@ -5226,12 +5271,12 @@ sched_edge_stir_the_pot_clear_registry_entry(void)
 	int self_cpu = current_processor()->cpu_id;
 	sched_edge_stp_state_t self_state;
 	sched_edge_stp_registry_t old_registry, new_registry;
-	os_atomic_rmw_loop(&sched_edge_stir_the_pot_global_registry,
+	SCHED_STP_RMW_LOOP(&sched_edge_stir_the_pot_global_registry,
 	    old_registry, new_registry, relaxed, {
 		self_state = SESTP_EXTRACT_STATE(old_registry, self_cpu);
 		if (self_state == SCHED_EDGE_STP_NOT_WANT) {
 		        /* State already cleared, nothing to be done */
-		        os_atomic_rmw_loop_give_up(break);
+		        SCHED_STP_RMW_GIVE_UP(break);
 		}
 		new_registry = SESTP_SET_STATE(old_registry, self_cpu, SCHED_EDGE_STP_NOT_WANT);
 	});
@@ -5255,16 +5300,16 @@ sched_edge_stir_the_pot_set_registry_entry(bool override_pending_state)
 	int self_cpu = current_processor()->cpu_id;
 	sched_edge_stp_state_t self_state;
 	sched_edge_stp_registry_t old_registry, new_registry;
-	bool newly_requested = os_atomic_rmw_loop(&sched_edge_stir_the_pot_global_registry,
+	bool newly_requested = SCHED_STP_RMW_LOOP(&sched_edge_stir_the_pot_global_registry,
 	    old_registry, new_registry, relaxed, {
 		self_state = SESTP_EXTRACT_STATE(old_registry, self_cpu);
 		if (self_state == SCHED_EDGE_STP_REQUESTED) {
 		        /* Core already registered, nothing to be done */
-		        os_atomic_rmw_loop_give_up(break);
+		        SCHED_STP_RMW_GIVE_UP(break);
 		} else if (!override_pending_state &&
 		(self_state == SCHED_EDGE_STP_PENDING_SELF || self_state == SCHED_EDGE_STP_PENDING_EXTERNAL)) {
 		        /* Core is already pending a swap for the running thread */
-		        os_atomic_rmw_loop_give_up(break);
+		        SCHED_STP_RMW_GIVE_UP(break);
 		}
 		new_registry = SESTP_SET_STATE(old_registry, self_cpu, SCHED_EDGE_STP_REQUESTED);
 	});
@@ -6339,6 +6384,20 @@ sched_edge_pset_made_schedulable(
 static void
 sched_edge_cpu_init_completed(void)
 {
+#if defined(B2L)
+    extern void b2l_early_trace(const char *, ...);
+    for (pset_id_t i = 0; i < sched_num_psets; ++i) {
+        processor_set_t p = pset_array[i];
+        b2l_early_trace("B2L SCHED: Edge pset=%u cluster=%u type=%u cpus=0x%llx\n",
+            i,p->cluster_id,p->pset_type,(uint64_t)p->cpu_bitmask);
+    }
+    b2l_early_trace("B2L SCHED: preferred foreground=%u default=%u utility=%u storage=%u background=%u (M4 > A75 > A55)\n",
+        b2l_sched_initial_preferred_pset(TH_BUCKET_SHARE_FG,false),
+        b2l_sched_initial_preferred_pset(TH_BUCKET_SHARE_DF,false),
+        b2l_sched_initial_preferred_pset(TH_BUCKET_SHARE_UT,false),
+        b2l_sched_initial_preferred_pset(TH_BUCKET_FIXPRI,true),
+        b2l_sched_initial_preferred_pset(TH_BUCKET_SHARE_BG,false));
+#endif
 	/* Now that all cores have registered, compute bitmaps for different core types */
 	for (int pset_id = 0; pset_id < sched_num_psets; pset_id++) {
 		processor_set_t pset = pset_for_id(pset_id);

@@ -78,6 +78,11 @@
  * is included in support of clause 2.2 (b) of the Apple Public License,
  * Version 2.0.
  */
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_amfi.h"
+#include <arm64/b2l_arm64e_compat.h>
+#include <arm64/b2l_early.h>
+#endif
 #include <machine/reg.h>
 #include <machine/cpu_capabilities.h>
 
@@ -1352,7 +1357,7 @@ imgact_setup_has_checked_allocations_entitlement(struct image_params *imgp, load
 	 */
 	if (load_result->platform_binary) {
 #if KERN_AMFI_SUPPORTS_MTE >= 2
-		if (__improbable(amfi->has_mte_opt_out && amfi->has_mte_opt_out(cs_blob))) {
+		if (__improbable(amfi && amfi->has_mte_opt_out && amfi->has_mte_opt_out(cs_blob))) {
 			EXEC_LOG("Binary checked-allocations enablement was denied by AMFI static list\n");
 			return EXEC_SECURITY_NOT_ENTITLED;
 		}
@@ -2075,7 +2080,13 @@ grade:
 	/*
 	 * Actually load the image file we previously decided to load.
 	 */
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: load_machfile begin\n");
+#endif
 	lret = load_machfile(imgp, mach_header, thread, &map, &load_result);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: load_machfile result=%d entry=0x%llx\n", lret, (uint64_t)load_result.entry_point);
+#endif
 	if (lret != LOAD_SUCCESS) {
 		error = load_return_to_errno(lret);
 
@@ -2122,6 +2133,14 @@ grade:
 	 */
 	if (task_pid(task) == 1) {
 		zone_userspace_reboot_checks();
+	}
+#endif
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (b2l_amfi_active()) {
+		/* Main executable only. The existing branch below updates the
+		 * selected new task and clears stale platform state on re-exec. */
+		load_result.platform_binary = b2l_amfi_vnode_is_platform(imgp->ip_vp);
 	}
 #endif
 
@@ -4187,7 +4206,7 @@ proc_apply_jit_and_vm_policies(struct image_params *imgp, proc_t p, task_t task)
 
 #if KERN_AMFI_SUPPORTS_MTE
 		if (get_lockdown_mode_state() == 0 &&
-		    amfi->has_mte_soft_mode &&
+		    amfi && amfi->has_mte_soft_mode &&
 		    amfi->has_mte_soft_mode(p)) {
 			EXEC_LOG("AMFI says: enable soft-mode\n");
 			task_set_sec_soft_mode(task);
@@ -5537,7 +5556,13 @@ bad:
 	 * fire.
 	 */
 	if (error == 0) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: process_signature begin\n");
+#endif
 		error = process_signature(p, imgp);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: process_signature result=%d\n", error);
+#endif
 
 		/*
 		 * Pay for our earlier safety; deliver the delayed signals from
@@ -6189,7 +6214,13 @@ __mac_execve(proc_t p, struct __mac_execve_args *uap, int32_t *retval __unused)
 		 * Similarly, this must happen after resettextvp.
 		 */
 		ipc_task_enable(new_task);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: process_signature begin\n");
+#endif
 		error = process_signature(p, imgp);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (proc_getpid(p) == 1) b2l_early_trace("B2L EXEC: process_signature result=%d\n", error);
+#endif
 	}
 
 
@@ -6725,6 +6756,11 @@ bad:
  *		to arrays of user space pointers.
  */
 __attribute__((noinline))
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_exec_graphics_diag.h"
+#include "b2l_exec_bootstrap_cache.h"
+#endif
+
 static int
 exec_extract_strings(struct image_params *imgp)
 {
@@ -6858,6 +6894,12 @@ exec_extract_strings(struct image_params *imgp)
 		imgp->ip_argc++;
 	}
 
+	/* B2L: use the verified derived cache only for its native loader. */
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	error = b2l_exec_bootstrap_cache(imgp, new_ptr_size);
+	if (error) goto bad;
+#endif
+
 	/* Save space for argv[] NULL terminator */
 	if (imgp->ip_argspace < new_ptr_size) {
 		error = E2BIG;
@@ -6896,6 +6938,11 @@ exec_extract_strings(struct image_params *imgp)
 		imgp->ip_argspace -= new_ptr_size; /* to hold envv[] entry */
 		imgp->ip_envc++;
 	}
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	error = b2l_exec_graphics_diag(imgp, new_ptr_size);
+	if (error) goto bad;
+#endif
 
 	/* Save space for envv[] NULL terminator */
 	if (imgp->ip_argspace < new_ptr_size) {
@@ -7051,6 +7098,41 @@ is_arm64e_running_as_arm64(const struct image_params *imgp)
 #endif /* __has_feature(ptrauth_calls) */
 
 _Atomic uint64_t libmalloc_experiment_factors = 0;
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* Malloc requires a boot-scoped executable identity even for unsigned exec.
+ * This is not a CodeDirectory digest, signature, entitlement or trust claim. */
+static int
+b2l_exec_unsigned_boothash(struct image_params *imgp)
+{
+	if (imgp->ip_vattr == NULL) {
+		return EINVAL;
+	}
+	static const char domain[] = "B2L unsigned executable identity";
+	uint64_t identity[3] = {
+		vnode_get_va_fsid(imgp->ip_vattr),
+		imgp->ip_vattr->va_fileid,
+		imgp->ip_arch_offset,
+	};
+	uint8_t digest[SHA256_DIGEST_LENGTH];
+	SHA256_CTX ctx;
+	SHA256_Init(&ctx);
+	SHA256_Update(&ctx, domain, sizeof(domain));
+	SHA256_Update(&ctx, &exe_boothash_salt, sizeof(exe_boothash_salt));
+	SHA256_Update(&ctx, bootsessionuuid_string, sizeof(bootsessionuuid_string));
+	SHA256_Update(&ctx, identity, sizeof(identity));
+	SHA256_Final(digest, &ctx);
+
+	char value[sizeof(APP_BOOT_SESSION_KEY) + 2 * SHA1_RESULTLEN];
+	memcpy(value, APP_BOOT_SESSION_KEY, sizeof(APP_BOOT_SESSION_KEY) - 1);
+	char *p = value + sizeof(APP_BOOT_SESSION_KEY) - 1;
+	for (unsigned i = 0; i < SHA1_RESULTLEN; ++i) {
+		snprintf(p, 3, "%02x", (unsigned)digest[i]);
+		p += 2;
+	}
+	return exec_add_user_string(imgp, CAST_USER_ADDR_T(value), UIO_SYSSPACE, FALSE);
+}
+#endif
 
 static int
 exec_add_apple_strings(struct image_params *imgp,
@@ -7213,6 +7295,14 @@ exec_add_apple_strings(struct image_params *imgp,
 			goto bad;
 		}
 		imgp->ip_applec++;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	} else if (!cs_process_global_enforcement()) {
+		error = b2l_exec_unsigned_boothash(imgp);
+		if (error) {
+			goto bad;
+		}
+		imgp->ip_applec++;
+#endif
 	}
 #if (DEVELOPMENT || DEBUG)
 	if (dyld_flags) {
@@ -7252,6 +7342,15 @@ exec_add_apple_strings(struct image_params *imgp,
 		imgp->ip_applec++;
 	}
 #endif /* __has_feature(ptrauth_calls) */
+
+#if defined(ARM64_BOARD_CONFIG_B2L) && !__has_feature(ptrauth_calls)
+	if (b2l_arm64e_compat_enabled() &&
+	    (imgp->ip_origcpusubtype & ~CPU_SUBTYPE_MASK) == CPU_SUBTYPE_ARM64E) {
+		error = exec_add_user_string(imgp, CAST_USER_ADDR_T("ptrauth_disabled=1"), UIO_SYSSPACE, FALSE);
+		if (error) goto bad;
+		imgp->ip_applec++;
+	}
+#endif
 
 	/*
 	 * Add main thread mach port name
@@ -8023,7 +8122,14 @@ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path)
 	 */
 	set_security_token(p, proc_ucred_unsafe(p));
 
-	return execve(p, &init_exec_args, retval);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	b2l_early_trace("B2L INIT: execve begin %s\n", path);
+#endif
+	error = execve(p, &init_exec_args, retval);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	b2l_early_trace("B2L INIT: execve returned %d for %s\n", error, path);
+#endif
+	return error;
 }
 
 static const char * init_programs[] = {

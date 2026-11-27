@@ -26,6 +26,9 @@
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_amfi.h"
+#endif
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/systm.h>
@@ -511,6 +514,9 @@ csblob_invalidate_flags(struct cs_blob *csblob)
 	}
 
 	if (csblob->csb_entitlements != NULL) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (amfi && amfi->OSEntitlements_invalidate)
+#endif
 		amfi->OSEntitlements_invalidate(csblob->csb_entitlements);
 	}
 
@@ -786,6 +792,10 @@ csblob_get_code_directory(struct cs_blob *csblob)
 void *
 csblob_entitlements_dictionary_copy(struct cs_blob *csblob)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!csblob || !amfi || !amfi->OSEntitlements_asdict) return NULL;
+#endif
+
 	if (!csblob->csb_entitlements) {
 		return NULL;
 	}
@@ -922,6 +932,10 @@ csvnode_get_teamid(struct vnode *vp, off_t offset)
 int
 csproc_get_platform_binary(struct proc *p)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (b2l_amfi_is_platform(p)) return 1;
+#endif
+
 	struct cs_blob *csblob;
 
 	csblob = csproc_get_blob(p);
@@ -947,6 +961,14 @@ csproc_clear_platform_binary(struct proc *p)
 {
 	struct cs_blob *csblob = csproc_get_blob(p);
 	struct cs_blob_platform_flags platform_flags;
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (b2l_amfi_active() && csblob == NULL) {
+		/* Native CS_OPS_CLEARPLATFORM cleared proc flags before this call. */
+		task_set_platform_binary(proc_task(p), FALSE);
+		return;
+	}
+#endif
 
 	if (csblob == NULL) {
 		return;
@@ -1824,6 +1846,9 @@ cs_entitlements_dictionary_copy_vnode(vnode_t vnode, off_t offset, void **entitl
 	}
 
 	if ((csblob = ubc_cs_blob_get(vnode, -1, -1, offset)) == NULL) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+        if (b2l_amfi_active()) return b2l_amfi_vnode_copy_dict(vnode, offset, entitlements);
+#endif
 		return 0;
 	}
 
@@ -1870,6 +1895,9 @@ cs_entitlements_dictionary_copy(proc_t p, void **entitlements)
 	*entitlements = NULL;
 
 	if ((proc_getcsflags(p) & CS_SIGNED) == 0) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+        if (b2l_amfi_active()) return b2l_amfi_proc_copy_dict(p, entitlements);
+#endif
 		return 0;
 	}
 

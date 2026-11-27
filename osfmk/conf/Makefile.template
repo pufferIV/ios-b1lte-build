@@ -517,3 +517,14 @@ ${SOBJS}: assym.s
 
 include $(MakeInc_rule)
 include $(MakeInc_dir)
+
+# These helpers run in the kernel exception path: no FP/SIMD register use.
+$(foreach o,b2l_arm64e_compat.o b2l_compat.o b2l_pacga_qarma5.o,$(eval $(o)_CFLAGS_ADD += -mgeneral-regs-only))
+b2l_arm64e_compat.o_CFLAGS_ADD += -DVM_UNSAFE_TYPES
+b2l_compat.o_CFLAGS_ADD += -DB2L_COMPAT_USE_ASM
+
+b2l_log_core.o_CFLAGS_ADD += -mgeneral-regs-only
+b2l_persistent_log.o_CFLAGS_ADD += -mgeneral-regs-only
+
+# First-panic framebuffer and checkpoint formatter must not borrow SIMD.
+b2l_early.o_CFLAGS_ADD += -mgeneral-regs-only

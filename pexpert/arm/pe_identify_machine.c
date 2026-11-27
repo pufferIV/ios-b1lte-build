@@ -49,6 +49,23 @@ pe_identify_machine(boot_args * bootArgs)
 	/* Clear the gPEClockFrequencyInfo struct */
 	bzero((void *)&gPEClockFrequencyInfo, sizeof(clock_frequency_info_t));
 
+#if defined(B2L)
+	/* The architected counter is independent of CPU and bus DVFS clocks.
+	 * No Samsung clock driver is present yet: leave those unknown (zero)
+	 * rather than publish CNTFRQ as a fictitious CPU/bus frequency.  ARM
+	 * timebase callbacks consume timebase_frequency_hz directly. */
+	uint64_t counter_hz = __builtin_arm_rsr64("CNTFRQ_EL0");
+	if (counter_hz == 0 || counter_hz > UINT32_MAX) {
+		panic("B2L clock: invalid architected counter frequency");
+	}
+	gPEClockFrequencyInfo.timebase_frequency_hz = (uint32_t)counter_hz;
+	gPEClockFrequencyInfo.dec_clock_rate_hz = (uint32_t)counter_hz;
+	gPEClockFrequencyInfo.bus_clock_rate_den = 1;
+	gPEClockFrequencyInfo.bus_to_cpu_rate_den = 1;
+	gPEClockFrequencyInfo.bus_to_dec_rate_den = 1;
+	return;
+#endif
+
 	/* Start with default values. */
 	gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
 	gPEClockFrequencyInfo.bus_clock_rate_hz = 100000000;
@@ -233,6 +250,7 @@ pe_arm_init_interrupts(void *args)
 {
 	kprintf("pe_arm_init_interrupts: args: %p\n", args);
 
+#if !defined(B2L)
 	/* Set up mappings for interrupt controller and possibly timers (if they haven't been set up already) */
 	if (args != NULL) {
 		if (!pe_arm_map_interrupt_controller()) {
@@ -240,6 +258,8 @@ pe_arm_init_interrupts(void *args)
 		}
 	}
 
+#endif
+	/* B2L uses CNTV_* architected registers; no MMIO timer block exists. */
 	return pe_arm_init_timer(args);
 }
 

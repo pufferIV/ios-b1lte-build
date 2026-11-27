@@ -51,6 +51,9 @@
  * without having to do a system call.
  */
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_arm64e_compat.h>
+#endif
 #include <debug.h>
 
 #include <kern/ipc_tt.h>
@@ -74,6 +77,9 @@
 #include <sys/random.h>
 #include <sys/errno.h>
 #include <sys/code_signing.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <sys/codesign.h>
+#endif
 
 #if defined(__arm64__)
 #include <arm/cpu_data_internal.h>
@@ -849,13 +855,17 @@ vm_shared_region_create(
 		goto done;
 	}
 
-	/* shared regions should always enforce code-signing */
-	vm_map_cs_enforcement_set(sub_map, true);
-	assert(vm_map_cs_enforcement(sub_map));
-	assert(pmap_get_vm_map_cs_enforced(vm_map_pmap(sub_map)));
-	vm_map_cs_enforcement_set(config_map, true);
-	assert(vm_map_cs_enforcement(config_map));
-	assert(pmap_get_vm_map_cs_enforced(vm_map_pmap(config_map)));
+	/* B2L unsigned development mode uses the same global policy as exec. */
+	boolean_t enforce_shared_code = TRUE;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	enforce_shared_code = cs_system_enforcement() != 0;
+#endif
+	vm_map_cs_enforcement_set(sub_map, enforce_shared_code);
+	assert(!!vm_map_cs_enforcement(sub_map) == !!enforce_shared_code);
+	assert(!!pmap_get_vm_map_cs_enforced(vm_map_pmap(sub_map)) == !!enforce_shared_code);
+	vm_map_cs_enforcement_set(config_map, enforce_shared_code);
+	assert(!!vm_map_cs_enforcement(config_map) == !!enforce_shared_code);
+	assert(!!pmap_get_vm_map_cs_enforced(vm_map_pmap(config_map)) == !!enforce_shared_code);
 
 	assert(!sub_map->disable_vmentry_reuse);
 	sub_map->is_nested_map = TRUE;
@@ -3345,6 +3355,10 @@ vm_shared_region_slide_page_v3(
 			} else {
 				memcpy(rebaseLocation, &value, sizeof(value));
 			}
+#elif defined(ARM64_BOARD_CONFIG_B2L)
+			if (!b2l_arm64e_compat_enabled()) return KERN_NOT_SUPPORTED;
+			/* Stripped-pointer ABI: preserve exact decoded user target. */
+			memcpy(rebaseLocation, &value, sizeof(value));
 #endif /* __has_feature(ptrauth_calls) */
 		} else {
 			// The new value for a rebase is the low 51-bits of the threaded value plus the slide.
@@ -3564,6 +3578,10 @@ vm_shared_region_slide_page_v5(
 			} else {
 				memcpy(rebaseLocation, &value, sizeof(value));
 			}
+#elif defined(ARM64_BOARD_CONFIG_B2L)
+			if (!b2l_arm64e_compat_enabled()) return KERN_NOT_SUPPORTED;
+			/* Stripped-pointer ABI: preserve exact decoded user target. */
+			memcpy(rebaseLocation, &value, sizeof(value));
 #endif /* __has_feature(ptrauth_calls) */
 		} else {
 			// the value already has the correct low bits, so just add in the high8 if it exists

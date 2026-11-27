@@ -304,6 +304,14 @@
 
 
 
+#ifdef ARM64_BOARD_CONFIG_B2L
+#include <pexpert/arm64/B2L.h>
+#define MAX_L2_CLINE                   7
+#define MAX_CPUS                       8
+#define MAX_CPU_CLUSTERS               3
+#define NO_XNU_PLATFORM_ERROR_HANDLER  1
+#endif
+
 #ifdef ARM64_BOARD_CONFIG_VMAPPLE
 #include <pexpert/arm64/VMAPPLE.h>
 

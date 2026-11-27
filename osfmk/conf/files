@@ -407,3 +407,8 @@ osfmk/corecrypto/ccsha512_ltc_di.c	standard
 
 osfmk/prng/prng_random.c	standard
 osfmk/prng/entropy.c   standard
+
+# B2L opt-in ARM64e development compatibility service.
+osfmk/arm64/b2l_arm64e_compat.c optional b2l
+osfmk/arm64/b2l_compat.c optional b2l
+osfmk/arm64/b2l_compat_fast.s optional b2l

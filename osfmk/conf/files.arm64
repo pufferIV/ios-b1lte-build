@@ -1,3 +1,4 @@
+OPTIONS/b2l optional b2l
 OPTIONS/config_ecc_logging	optional config_ecc_logging
 OPTIONS/fb			optional fb
 
@@ -21,7 +22,7 @@ osfmk/arm64/sptm/pmap/pmap_iommu.c	optional nos_arm_asm config_sptm
 osfmk/arm64/sptm/pmap/pmap_misc.c	optional nos_arm_asm config_sptm
 osfmk/arm64/sptm/pmap/pmap_ppl_interface.c	optional nos_arm_asm config_sptm
 osfmk/arm64/sptm/start_sptm.s		optional nos_arm_asm config_sptm
-osfmk/arm64/amcc_rorgn_sptm.c		optional nos_arm_asm config_sptm
+osfmk/arm64/amcc_rorgn_sptm.c		optional nos_arm_asm config_sptm not b2l
 osfmk/arm64/sptm/arm_init_sptm.c	optional config_sptm
 osfmk/arm64/sop.c			optional config_sptm
 
@@ -35,10 +36,10 @@ osfmk/arm64/WKdmCompress_4k.s	standard
 osfmk/arm64/WKdmData.s		standard
 osfmk/arm64/lz4_decode_arm64.s  standard
 osfmk/arm64/lz4_encode_arm64.s  standard
-osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
-osfmk/arm64/amcc_rorgn_ppl_amcc.c optional nos_arm_asm config_pmap_ppl
-osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
-osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm
+osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl not b2l
+osfmk/arm64/amcc_rorgn_ppl_amcc.c optional nos_arm_asm config_pmap_ppl not b2l
+osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm not b2l
+osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm not b2l
 osfmk/arm64/bcopy.s standard
 osfmk/arm64/bzero.s standard
 osfmk/arm/caches.c		standard
@@ -129,3 +130,8 @@ osfmk/kern/ecc_init.c		standard
 osfmk/kern/ecc_logging.c	optional config_ecc_logging
 
 osfmk/kern/memory_error_logging.c	standard
+
+osfmk/arm64/b2l_early.c optional b2l
+
+osfmk/arm64/b2l_log_core.c optional b2l
+osfmk/arm64/b2l_persistent_log.c optional b2l

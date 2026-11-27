@@ -1235,7 +1235,7 @@ pmap_enqueue_pages(vm_page_t list)
 
 	_vm_page_list_foreach_consume(mem, &list) {
 		const vm_object_offset_t offset =
-		    (vm_object_offset_t) ((ptoa(VM_PAGE_GET_PHYS_PAGE(mem))) - gPhysBase);
+		    (vm_object_offset_t) ptoa(pa_index(ptoa(VM_PAGE_GET_PHYS_PAGE(mem))));
 
 		vm_page_insert_internal(mem, pmap_object, offset,
 		    VM_KERN_MEMORY_PTE, VMPI_NONE, &delayed_acct);
@@ -1553,7 +1553,7 @@ pmap_pages_free(pmap_paddr_t pa, __assert_only unsigned size)
 		 * Remove the page from the pmap's VM object and return it back to the
 		 * VM's global free list of pages.
 		 */
-		mem = vm_page_lookup(pmap_object, (pa - gPhysBase));
+		mem = vm_page_lookup(pmap_object, ptoa(pa_index(pa)));
 		assert(mem != VM_PAGE_NULL);
 		assert(VM_PAGE_WIRED(mem));
 		vm_page_lock_queues();
@@ -2626,7 +2626,7 @@ pmap_remove_pv(
 	}
 #endif /* PVH_FLAG_EXEC */
 	if (__improbable((pvh_flags & PVH_FLAG_FLUSH_NEEDED) && pvh_test_type(pvh, PVH_TYPE_NULL))) {
-		pmap_flush_noncoherent_page((pmap_paddr_t)ptoa(pai) + vm_first_phys);
+		pmap_flush_noncoherent_page(b2l_pai_to_pa(pai));
 	}
 
 	*is_internal_p = is_internal;
@@ -3481,7 +3481,12 @@ pmap_compute_io_rgns(void)
 		}
 
 		if (!(ranges[i].wimg & PMAP_IO_RANGE_NOT_IO) &&
-		    !(ranges[i].addr >= avail_end || rgn_end <= gPhysBase)) {
+		    #if defined(B2L)
+            ({bool overlap=false;for(unsigned j=0;j<b2l_owned_ram_count;j++)
+              if(ranges[i].addr<b2l_owned_ram[j].base+b2l_owned_ram[j].size && rgn_end>b2l_owned_ram[j].base)overlap=true;overlap;})) {
+#else
+            !(ranges[i].addr >= avail_end || rgn_end <= gPhysBase)) {
+#endif
 			panic("%s: I/O %u addr 0x%llx length 0x%llx overlaps physical memory",
 			    __func__, i, ranges[i].addr, ranges[i].len);
 		}

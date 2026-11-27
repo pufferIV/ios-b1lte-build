@@ -46,6 +46,13 @@ INSTALL_SF_MD_LCL_LIST = \
 
 # Headers used to compile xnu
 EXPORT_MD_LIST = \
+	b2l_arm64e_compat.h \
+	b2l_cpu_affinity.h \
+	b2l_early.h \
+	b2l_diag.h \
+	b2l_mach_filter.h \
+	b2l_log_core.h \
+	b2l_persistent_log.h \
 	cpc_arm64.h \
 	hv_hvc.h \
 	lowglobals.h \

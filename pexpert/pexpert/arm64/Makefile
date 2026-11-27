@@ -21,6 +21,9 @@ PRIVATE_DATAFILES = \
 
 
 PRIVATE_KERNELFILES = \
+	b2l_ram.h \
+	b2l_ram_ranges.h \
+	B2L.h \
 	AIC.h \
 	apple_arm64_common.h \
 	apple_arm64_cpu.h \

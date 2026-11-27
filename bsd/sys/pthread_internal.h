@@ -34,7 +34,12 @@
 
 struct ksyn_waitq_element {
 #if __LP64__
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* libpthread-539.100.4: trailing kwe_uth at offset 48. */
+	char opaque[56] __attribute__((aligned(8)));
+#else
 	char opaque[48];
+#endif
 #else
 	char opaque[32];
 #endif

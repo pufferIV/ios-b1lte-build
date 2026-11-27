@@ -970,6 +970,11 @@ secondary_cpu_main(void *machine_param)
 
 	thread->parameter = machine_param;
 
+
+#if defined(B2L)
+    extern void b2l_smp_checkpoint(unsigned, uintptr_t);
+    b2l_smp_checkpoint(17, (uintptr_t)thread);
+#endif
 	load_context(thread);
 	/*NOTREACHED*/
 }

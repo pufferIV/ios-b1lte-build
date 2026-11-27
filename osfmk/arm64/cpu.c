@@ -49,6 +49,9 @@
 #include <arm/machine_cpu.h>
 #include <arm/rtclock.h>
 #include <arm64/proc_reg.h>
+#if defined(B2L)
+#include <arm64/b2l_cpu_affinity.h>
+#endif
 #include <mach/processor_info.h>
 #include <vm/pmap.h>
 #include <vm/vm_kern_xnu.h>
@@ -1309,5 +1312,92 @@ sleep_token_buffer_init(void)
 		/* Map the page into the kernel space */
 		sleepTokenBuffer = ml_io_map(((vm_offset_t const *)prop)[0], ((vm_size_t const *)prop)[1]);
 	}
+}
+#endif
+
+#if defined(B2L)
+/* CPU-private reset inputs for the board IOCPU provider. This function only
+ * publishes already-allocated XNU state; it never allocates firmware memory. */
+extern boot_args const_boot_args;
+bool
+b2l_prepare_cpu_start(unsigned cpu)
+{
+    if (cpu == 0 || cpu >= MAX_CPUS) return false;
+    cpu_data_t *cdp = CpuDataEntries[cpu].cpu_data_vaddr;
+    if (!cdp || !ResetHandlerData.cpu_data_entries || !cdp->cpu_reset_handler)
+        return false;
+    CleanPoC_DcacheRegion((vm_offset_t)&const_boot_args, sizeof(const_boot_args));
+    CleanPoC_DcacheRegion((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData));
+    CleanPoC_DcacheRegion((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep));
+    CleanPoC_DcacheRegion((vm_offset_t)&CpuDataEntries[cpu], sizeof(CpuDataEntries[cpu]));
+    CleanPoC_DcacheRegion((vm_offset_t)cdp, sizeof(*cdp));
+    extern uint64_t b2l_smp_mailbox[MAX_CPUS][16];
+    CleanPoC_DcacheRegion((vm_offset_t)b2l_smp_mailbox[cpu], sizeof(b2l_smp_mailbox[cpu]));
+    __builtin_arm_dsb(DSB_SY);
+    return true;
+}
+
+bool
+b2l_cpu_signal_ready(unsigned cpu)
+{
+    if (cpu >= MAX_CPUS) return false;
+    cpu_data_t *cdp = CpuDataEntries[cpu].cpu_data_vaddr;
+    return cdp && !(os_atomic_load(&cdp->cpu_signal, acquire) & SIGPdisabled);
+}
+#endif
+
+#if defined(B2L)
+processor_t
+b2l_bind_cpu(processor_t processor)
+{
+    return thread_bind(processor);
+}
+#endif
+
+#if defined(B2L)
+uint64_t b2l_smp_mailbox[MAX_CPUS][16] __attribute__((aligned(128)));
+uint64_t b2l_smp_progress(unsigned cpu)
+{
+    if (cpu == 0 || cpu >= MAX_CPUS) return 0;
+    /* Each secondary writes its own dedicated line; CPU0 never dirties it. */
+    __asm__ volatile("dc ivac, %0; dsb sy" :: "r"(b2l_smp_mailbox[cpu]) : "memory");
+    return *(volatile uint64_t *)b2l_smp_mailbox[cpu];
+}
+#endif
+
+#if defined(B2L)
+/* Per-CPU diagnostic record, with no allocation, mutex or thread dependency. */
+void b2l_smp_checkpoint(unsigned stage, uintptr_t arg)
+{
+    int cpu = b2l_cpu_from_identity(__builtin_arm_rsr64("MPIDR_EL1"),__builtin_arm_rsr64("MIDR_EL1"));
+    if (cpu <= 0) return;
+    extern uint64_t b2l_smp_mailbox[MAX_CPUS][16];
+    uint64_t *m = b2l_smp_mailbox[cpu];
+    uintptr_t sp; __asm__ volatile("mov %0, sp" : "=r"(sp));
+    m[1] = (uintptr_t)__builtin_return_address(0); m[2] = arg; m[3] = sp;
+    __atomic_store_n(&m[0], stage, __ATOMIC_RELEASE);
+    CleanPoC_DcacheRegion((vm_offset_t)m, 128);
+    __builtin_arm_dsb(DSB_SY);
+}
+bool b2l_smp_rejected(void)
+{
+    extern uint64_t b2l_smp_mailbox[MAX_CPUS][16];
+    __asm__ volatile("dc ivac, %0; dsb sy" :: "r"(&b2l_smp_mailbox[0][8]) : "memory");
+    return __atomic_load_n(&b2l_smp_mailbox[0][10], __ATOMIC_ACQUIRE) == 254;
+}
+void b2l_smp_dump(void)
+{
+    extern uint64_t b2l_smp_mailbox[MAX_CPUS][16];
+    extern void b2l_early_trace(const char *, ...);
+    if (b2l_smp_rejected())
+        b2l_early_trace("B2L REJECT: MPIDR=0x%llx MIDR=0x%llx\n",
+            b2l_smp_mailbox[0][8], b2l_smp_mailbox[0][9]);
+    for (unsigned cpu = 1; cpu < MAX_CPUS; ++cpu) {
+        uint64_t stage = b2l_smp_progress(cpu);
+        if (!stage) continue;
+        volatile uint64_t *m = b2l_smp_mailbox[cpu];
+        b2l_early_trace("B2L FIRST: cpu=%u stage=%llu lr=0x%llx\n arg=0x%llx sp=0x%llx\n",
+            cpu, stage, m[1], m[2], m[3]);
+    }
 }
 #endif

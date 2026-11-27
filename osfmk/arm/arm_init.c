@@ -77,6 +77,7 @@
 #include <pexpert/pexpert.h>
 
 #include <console/serial_protos.h>
+#include <arm64/b2l_early.h>
 
 #if CONFIG_TELEMETRY
 #include <kern/telemetry.h>
@@ -356,8 +357,15 @@ arm_init(
 	DTEntry chosen = NULL;
 	unsigned int dt_entry_size = 0;
 
+#if defined(B2L)
+	b2l_early_init(args);
+	b2l_early_mark(1, "rebasing kernel");
+#endif
 	arm_slide_rebase_and_sign_image();
 
+#if defined(B2L)
+	b2l_early_mark(2, "static branch initialization");
+#endif
 	arm_static_if_init(args);
 
 	/* If kernel integrity is supported, use a constant copy of the boot args. */
@@ -375,7 +383,13 @@ arm_init(
 	BootCpuData.jop_key = ml_default_jop_pid();
 #endif /* defined(HAS_APPLE_PAC) */
 
+#if defined(B2L)
+	b2l_early_mark(3, "platform initialization");
+#endif
 	PE_init_platform(FALSE, args); /* Get platform expert set up */
+#if defined(B2L)
+	b2l_early_mark(4, "platform initialized");
+#endif
 
 #if __arm64__
 	configure_timer_apple_regs();
@@ -458,6 +472,9 @@ arm_init(
 	}
 #endif
 
+#if defined(B2L)
+	b2l_early_mark(5, "CPU topology");
+#endif
 	ml_parse_cpu_topology();
 
 
@@ -494,6 +511,9 @@ arm_init(
 	rtclock_early_init();
 
 	kernel_debug_string_early("kernel_startup_bootstrap");
+#if defined(B2L)
+	b2l_early_mark(6, "kernel startup bootstrap");
+#endif
 	kernel_startup_bootstrap();
 
 	/*
@@ -569,7 +589,14 @@ arm_init(
 	gDramSize = *dram_size;
 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
 
+#if defined(B2L)
+	b2l_early_mark(7, "entering arm_vm_init");
+#endif
 	arm_vm_init(xmaxmem, args);
+#if defined(B2L)
+	b2l_early_mark(15, "arm_vm_init returned");
+	PE_init_printf(FALSE);
+#endif
 
 	if (debug_boot_arg) {
 		patch_low_glo();
@@ -582,7 +609,18 @@ arm_init(
 	PE_consistent_debug_inherit();
 
 	/* Setup debugging output. */
+#if defined(B2L)
+	b2l_early_mark(16, "initializing framebuffer serial sink");
+#endif
 	const unsigned int serial_exists = serial_init();
+#if defined(B2L)
+	b2l_early_mark(17, "framebuffer serial initialized");
+	if (serial_exists) {
+		serial_console_enabled = true;
+		(void)switch_to_serial_console();
+		disableConsoleOutput = FALSE;
+	}
+#endif
 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
 	kprintf("kprintf initialized\n");
 
@@ -624,10 +662,12 @@ arm_init(
 		(void)switch_to_serial_console(); /* Switch into serial mode from video console */
 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
 	}
+#if !defined(B2L)
 	PE_create_console();
 
 	/* setup console output */
 	PE_init_printf(FALSE);
+#endif
 
 #if __arm64__
 #if DEBUG
@@ -701,6 +741,10 @@ arm_init_cpu(
 	cpu_data_t      *cpu_data_ptr,
 	uint64_t __unused hib_header_phys)
 {
+#if defined(B2L)
+    extern void b2l_smp_checkpoint(unsigned, uintptr_t);
+    b2l_smp_checkpoint(9, (uintptr_t)cpu_data_ptr);
+#endif
 #if __ARM_PAN_AVAILABLE__
 	__builtin_arm_wsr("pan", 1);
 #endif
@@ -719,6 +763,9 @@ arm_init_cpu(
 
 
 	machine_set_current_thread(cpu_data_ptr->cpu_active_thread);
+#if defined(B2L)
+    b2l_smp_checkpoint(10, (uintptr_t)cpu_data_ptr->cpu_active_thread);
+#endif
 
 #if APPLE_ARM64_ARCH_FAMILY
 	configure_late_apple_regs(false);
@@ -755,8 +802,14 @@ arm_init_cpu(
 #endif
 
 	cpu_machine_idle_init(FALSE);
+#if defined(B2L)
+    b2l_smp_checkpoint(11, (uintptr_t)cpu_data_ptr);
+#endif
 
 	cpu_init();
+#if defined(B2L)
+    b2l_smp_checkpoint(12, (uintptr_t)cpu_data_ptr);
+#endif
 
 #ifdef  APPLETYPHOON
 	if ((cpus_defeatures & (0xF << 4 * cpu_data_ptr->cpu_number)) != 0) {
@@ -767,6 +820,9 @@ arm_init_cpu(
 	 * drivers use mach_absolute_time() to implement rate control
 	 */
 	cpu_timebase_init(FALSE);
+#if defined(B2L)
+    b2l_smp_checkpoint(13, (uintptr_t)cpu_data_ptr);
+#endif
 
 #if KPERF
 	/* kptimer_curcpu_up() must be called after cpu_timebase_init */
@@ -786,6 +842,9 @@ arm_init_cpu(
 		commpage_update_timebase();
 	}
 	PE_init_cpu();
+#if defined(B2L)
+    b2l_smp_checkpoint(14, (uintptr_t)cpu_data_ptr);
+#endif
 #if __arm64__
 	apt_msg_init_cpu();
 #endif
@@ -793,6 +852,9 @@ arm_init_cpu(
 	fiq_context_init(TRUE);
 	cpu_data_ptr->rtcPop = EndOfAllTime;
 	timer_resync_deadlines();
+#if defined(B2L)
+    b2l_smp_checkpoint(15, (uintptr_t)cpu_data_ptr);
+#endif
 
 	processor_t processor = PERCPU_GET_RELATIVE(processor, cpu_data, cpu_data_ptr);
 	bool should_kprintf = processor_should_kprintf(processor, true);
@@ -834,6 +896,10 @@ arm_init_cpu(
 	}
 #endif
 
+
+#if defined(B2L)
+    b2l_smp_checkpoint(16, (uintptr_t)cpu_data_ptr);
+#endif
 	secondary_cpu_main(NULL);
 }
 

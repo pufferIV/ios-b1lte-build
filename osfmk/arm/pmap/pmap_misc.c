@@ -51,3 +51,11 @@ pmap_abandon_measurement(void)
 	pmap_interrupts_restore(istate);
 #endif /* SCHED_HYGIENE_DEBUG */
 }
+
+#if defined(B2L) && SCHED_HYGIENE_DEBUG && (DEVELOPMENT || DEBUG) && !XNU_MONITOR
+bool
+pmap_pending_preemption(void)
+{
+        return _pmap_pending_preemption_real();
+}
+#endif

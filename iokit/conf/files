@@ -159,3 +159,27 @@ iokit/bsddev/skywalk/IOSkywalkSupport.cpp		optional iokitcpp skywalk
 
 # Exclaves
 iokit/Exclaves/Exclaves.cpp			optional iokitcpp
+
+# Exynos 9820 first-boot platform
+OPTIONS/b2l optional b2l
+iokit/Kernel/arm/B2LPlatformExpert.cpp optional iokitcpp b2l
+iokit/Kernel/arm/B2LCPU.cpp optional iokitcpp b2l
+
+iokit/Kernel/arm/B2LEntitlements.cpp optional iokitcpp b2l
+
+iokit/Kernel/arm/B2LKeyStore.cpp optional iokitcpp b2l
+iokit/Kernel/arm/b2l_aks_core.c optional b2l
+
+iokit/Kernel/arm/B2LWatchdog.cpp optional iokitcpp b2l
+
+iokit/Kernel/arm/B2LSurface.cpp optional iokitcpp b2l
+iokit/Kernel/arm/B2LFramebuffer.cpp optional iokitcpp b2l
+iokit/Kernel/arm/hid/B2LHID.cpp optional iokitcpp b2l
+iokit/Kernel/arm/hid/IOHIDEvent.cpp optional iokitcpp b2l
+iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp optional iokitcpp b2l
+iokit/Kernel/arm/hid/IOHIDEventServiceUserClient.cpp optional iokitcpp b2l
+
+iokit/Kernel/arm/B2LInput.cpp optional iokitcpp b2l
+iokit/Kernel/arm/B2LSecTsParser.c optional b2l
+
+iokit/Kernel/arm/B2LAMFI.cpp optional iokitcpp b2l

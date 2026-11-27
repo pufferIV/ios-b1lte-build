@@ -71,6 +71,9 @@
  */
 
 #include <mach/mach_types.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_diag.h>
+#endif
 #include <mach/kern_return.h>
 #include <mach/port.h>
 #include <mach/message.h>
@@ -347,6 +350,13 @@ mach_msg_receive_results(
 	/* auto redeem the voucher in the message */
 	ipc_voucher_receive_postprocessing(kmsg, options);
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* Snapshot kernel port identities before copyout replaces them with names. */
+	mach_msg_header_t *diag_hdr = ikm_header(kmsg);
+	b2l_diag_ports(1, diag_hdr->msgh_id, diag_hdr->msgh_bits,
+	    VM_KERNEL_ADDRPERM((uintptr_t)diag_hdr->msgh_remote_port),
+	    VM_KERNEL_ADDRPERM((uintptr_t)diag_hdr->msgh_local_port), 0, 0);
+#endif
 	/* Save destination port context for the trailer before copyout */
 	msgr.msgr_context = ikm_header(kmsg)->msgh_remote_port->ip_context;
 
@@ -701,6 +711,12 @@ mach_msg_trap_send(
 	 * Now that we have validated send_msg_size, send_aux_size and
 	 * send_dsc_count, copy in the message.
 	 */
+#if defined(ARM64_BOARD_CONFIG_B2L)
+    b2l_diag_ipc(0,send_uctx->send_msg_addr,send_uctx->send_msg_size,
+        send_uctx->send_header.msgh_bits,send_uctx->send_header.msgh_id,
+        send_uctx->send_header.msgh_remote_port,send_uctx->send_header.msgh_local_port,
+        send_uctx->send_dsc_count);
+#endif
 	kmsg = ipc_kmsg_alloc(send_uctx->send_msg_size, send_uctx->send_aux_size,
 	    send_uctx->send_dsc_count, IPC_KMSG_ALLOC_USER);
 	if (kmsg == IKM_NULL) {
@@ -721,6 +737,13 @@ mach_msg_trap_send(
 		return mr;
 	}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	mach_msg_header_t *diag_hdr = ikm_header(kmsg);
+	b2l_diag_ports(0, diag_hdr->msgh_id, diag_hdr->msgh_bits,
+	    VM_KERNEL_ADDRPERM((uintptr_t)diag_hdr->msgh_remote_port),
+	    VM_KERNEL_ADDRPERM((uintptr_t)diag_hdr->msgh_local_port),
+	    send_uctx->send_header.msgh_remote_port, send_uctx->send_header.msgh_local_port);
+#endif
 	mr = ipc_kmsg_send(kmsg, options, msg_timeout);
 
 	if (mr != MACH_MSG_SUCCESS) {
@@ -761,6 +784,9 @@ mach_msg_trap_receive(
 	mach_msg_return_t  mr = MACH_MSG_SUCCESS;
 
 	assert(option64 & MACH64_RCV_MSG);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+    b2l_diag_wait("mach-recv",rcv_name,option64,msg_timeout);
+#endif
 
 	mr = ipc_mqueue_copyin(space, rcv_name, &object);
 	if (mr != MACH_MSG_SUCCESS) {

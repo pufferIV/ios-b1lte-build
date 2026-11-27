@@ -354,6 +354,17 @@ LEXT(CleanPoC_DcacheRegion_Force)
 	b		EXT(CleanPoC_DcacheRegion_internal)
 #endif /* APPLE_ARM64_ARCH_FAMILY */
 
+#if defined(B2L)
+/* Generic ARMv8 cache maintenance has no Apple HID register sequence. */
+        .text
+        .align 2
+        .globl EXT(CleanPoC_DcacheRegion_Force_nopreempt)
+        .globl EXT(CleanPoC_DcacheRegion_Force_nopreempt_nohid)
+LEXT(CleanPoC_DcacheRegion_Force_nopreempt)
+LEXT(CleanPoC_DcacheRegion_Force_nopreempt_nohid)
+        b EXT(CleanPoC_DcacheRegion_internal)
+#endif
+
 /*
  *	void FlushPoC_Dcache(void)
  *
@@ -469,6 +480,9 @@ LEXT(invalidate_icache)
 	ARM64_PROLOG
 	cmp     w2, #0								// Is it physical?
 	b.eq	Lcall_invalidate_worker
+#if defined(B2L)
+	b	EXT(b2l_invalidate_icache_phys)
+#else
 	adrp	x2, _gPhysBase@page
 	add		x2, x2, _gPhysBase@pageoff
 	ldr		x2, [x2]
@@ -477,6 +491,7 @@ LEXT(invalidate_icache)
 	add		x2, x2, _gVirtBase@pageoff
 	ldr		x2, [x2]
 	add		x0, x0, x2
+#endif
 Lcall_invalidate_worker:
 	b		EXT(InvalidatePoU_IcacheRegion)
 

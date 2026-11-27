@@ -26,6 +26,7 @@
 #include <pexpert/arm/consistent_debug.h>
 #include <pexpert/arm64/board_config.h>
 #include <arm64/proc_reg.h>
+#include <arm64/b2l_early.h>
 #include <pexpert/arm/protos.h>
 #include <kern/sched_prim.h>
 #ifdef PL011_UART
@@ -872,12 +873,40 @@ get_serial_device_phandle(uint32_t * const phandle)
 	return serial_device_phandle_specified;
 }
 
+#if defined(B2L)
+/* An output-only framebuffer sink; no fabricated UART or input interrupts. */
+static void b2l_fb_serial_init(void) { }
+static unsigned int b2l_fb_ready(void) { return 1; }
+static void b2l_fb_transmit(uint8_t c) { b2l_early_putc((char)c); }
+static unsigned int b2l_fb_receive_ready(void) { return 0; }
+static uint8_t b2l_fb_receive(void) { return 0; }
+static struct pe_serial_functions b2l_fb_serial_functions = {
+	.init = b2l_fb_serial_init,
+	.transmit_ready = b2l_fb_ready,
+	.transmit_data = b2l_fb_transmit,
+	.receive_ready = b2l_fb_receive_ready,
+	.receive_data = b2l_fb_receive,
+	.device = SERIAL_B2L_FBCON
+};
+#endif
+
 int
 serial_init(void)
 {
 	vm_offset_t     soc_base;
 
 	struct pe_serial_functions *fns = gPESF;
+#if defined(B2L)
+	/* Register before SoC lookup and serial-device phandle early returns.
+	 * Firmware has a GOP, not an Apple-compatible UART node. */
+	if (b2l_early_available()) {
+		if (!uart_initted) {
+			register_serial_functions(&b2l_fb_serial_functions);
+			uart_initted = true;
+		}
+		return 1;
+	}
+#endif
 
 	/**
 	 * Even if the serial devices have already been initialized on cold boot,

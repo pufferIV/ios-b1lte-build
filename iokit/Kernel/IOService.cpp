@@ -28,6 +28,9 @@
 
 #include <IOKit/system.h>
 #include <IOKit/IOService.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_diag.h>
+#endif
 #include <libkern/OSDebug.h>
 #include <libkern/c++/OSAllocation.h>
 #include <libkern/c++/OSContainers.h>
@@ -5396,7 +5399,9 @@ IOService::publishHiddenMedia(IOService * parent)
 	bool                wasHiding;
 
 	iomediaClass = OSMetaClass::getMetaClassWithName(gIOMediaKey);
+#if !defined(ARM64_BOARD_CONFIG_B2L)
 	assert(iomediaClass);
+#endif
 
 	LOCKWRITENOTIFY();
 	wasHiding = gIOServiceHideIOMedia;
@@ -5407,7 +5412,7 @@ IOService::publishHiddenMedia(IOService * parent)
 
 	FindRootMediaContext ctx = { .services = NULL, .parent = parent };
 
-	if (wasHiding) {
+	if (wasHiding && iomediaClass) {
 		iomediaClass->applyToInstances(publishHiddenMediaApplier, &ctx);
 	}
 	if (ctx.services) {
@@ -5449,7 +5454,12 @@ IOService::setRootMedia(IOService * root)
 	bool unhide;
 
 	ioblockstoragedriverClass = OSMetaClass::getMetaClassWithName(gIOBlockStorageDriverKey);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* No IOStorageFamily means no IOService owns the native BSD root device. */
+	if (!ioblockstoragedriverClass) root = NULL;
+#else
 	assert(ioblockstoragedriverClass);
+#endif
 
 	while (root) {
 		if (root->metaCast(ioblockstoragedriverClass)) {
@@ -6720,6 +6730,12 @@ IOService::waitForMatchingServiceWithToken( OSDictionary * matching,
 	if (!matching) {
 		return NULL;
 	}
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+    OSString *cls=OSDynamicCast(OSString,matching->getObject(kIOProviderClassKey));
+    OSString *name=OSDynamicCast(OSString,matching->getObject(kIONameMatchKey));
+    b2l_diag_service(cls?cls->getCStringNoCopy():NULL,name?name->getCStringNoCopy():NULL,timeout);
+#endif
 
 	result = NULL;
 	cancelArgs.ref = &result;

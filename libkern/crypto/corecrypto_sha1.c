@@ -2,6 +2,17 @@
 #include <libkern/crypto/sha1.h>
 #include <kern/debug.h>
 #include <corecrypto/ccdigest.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+/* B1L-0202: no corecrypto kext, g_crypto_funcs stays NULL (same as corecrypto_sha2.c) */
+#include <corecrypto/ccsha1.h>
+#define B2L_SHA1_DI (g_crypto_funcs == NULL ? &ccsha1_ltc_di : g_crypto_funcs->ccsha1_di)
+#define B2L_SHA1_INIT(di, c) ccdigest_init(di, c)
+#define B2L_SHA1_UPDATE(di, c, l, d) ccdigest_update(di, c, l, d)
+#else
+#define B2L_SHA1_DI g_crypto_funcs->ccsha1_di
+#define B2L_SHA1_INIT(di, c) g_crypto_funcs->ccdigest_init_fn(di, c)
+#define B2L_SHA1_UPDATE(di, c, l, d) g_crypto_funcs->ccdigest_update_fn(di, c, l, d)
+#endif
 
 
 static uint64_t
@@ -40,10 +51,10 @@ SHA1ToDi(const struct ccdigest_info *di, SHA1_CTX *sha1_ctx, struct ccdigest_ctx
 void
 SHA1Init(SHA1_CTX *ctx)
 {
-	const struct ccdigest_info *di = g_crypto_funcs->ccsha1_di;
+	const struct ccdigest_info *di = B2L_SHA1_DI;
 	ccdigest_di_decl(di, di_ctx);
 
-	g_crypto_funcs->ccdigest_init_fn(di, di_ctx);
+	B2L_SHA1_INIT(di, di_ctx);
 
 	DiToSHA1(di, di_ctx, ctx);
 }
@@ -51,18 +62,18 @@ SHA1Init(SHA1_CTX *ctx)
 void
 SHA1Update(SHA1_CTX *ctx, const void *data, size_t len)
 {
-	const struct ccdigest_info *di = g_crypto_funcs->ccsha1_di;
+	const struct ccdigest_info *di = B2L_SHA1_DI;
 	ccdigest_di_decl(di, di_ctx);
 
 	SHA1ToDi(di, ctx, di_ctx);
-	g_crypto_funcs->ccdigest_update_fn(di, di_ctx, len, data);
+	B2L_SHA1_UPDATE(di, di_ctx, len, data);
 	DiToSHA1(di, di_ctx, ctx);
 }
 
 void
 SHA1Final(void *digest, SHA1_CTX *ctx)
 {
-	const struct ccdigest_info *di = g_crypto_funcs->ccsha1_di;
+	const struct ccdigest_info *di = B2L_SHA1_DI;
 	ccdigest_di_decl(di, di_ctx);
 
 	SHA1ToDi(di, ctx, di_ctx);

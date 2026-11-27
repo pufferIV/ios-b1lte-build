@@ -3955,6 +3955,9 @@ static void
 cs_blob_cleanup(struct cs_blob *blob)
 {
 	if (blob->csb_entitlements != NULL) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (amfi && amfi->OSEntitlements_invalidate)
+#endif
 		amfi->OSEntitlements_invalidate(blob->csb_entitlements);
 		osobject_release(blob->csb_entitlements);
 		blob->csb_entitlements = NULL;
@@ -4431,6 +4434,17 @@ static errno_t
 accelerate_entitlement_queries(
 	struct cs_blob *cs_blob)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION) return EPERM;
+#if CODE_SIGNING_MONITOR
+	if (!amfi->OSEntitlements.adjustContext &&
+	    (!amfi->OSEntitlements.adjustContextWithMonitor || !libCoreEntitlements)) return EPERM;
+#else
+	if (!amfi->OSEntitlements.adjustContext &&
+	    !amfi->OSEntitlements.adjustContextWithoutMonitor) return EPERM;
+#endif
+#endif
+
 	kern_return_t ret = KERN_NOT_SUPPORTED;
 
 #if CODE_SIGNING_MONITOR
@@ -4487,6 +4501,9 @@ accelerate_entitlement_queries(
 	if (amfi->OSEntitlements.adjustContext != NULL) {
 		ret = amfi->OSEntitlements.adjustContext(cs_blob->csb_entitlements, cs_blob, NULL);
 	} else {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+		if (!amfi->OSEntitlements.adjustContextWithoutMonitor) return EPERM;
+#endif
 		ret = amfi->OSEntitlements.adjustContextWithoutMonitor(
 			cs_blob->csb_entitlements,
 			cs_blob);

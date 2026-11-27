@@ -70,6 +70,9 @@
  *	Operations on kernel messages.
  */
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_diag.h>
+#endif
 #include <mach/mach_types.h>
 #include <mach/boolean.h>
 #include <mach/kern_return.h>
@@ -4856,6 +4859,13 @@ ipc_kmsg_put_to_user(
 		goto out;
 	}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (mr == MACH_MSG_SUCCESS) {
+		b2l_diag_receive(msg_rcv_addr, msgr->msgr_msg_size,
+		    msgr->msgr_trailer_size, recv_bufs->recv_msg_addr,
+		    recv_bufs->recv_msg_size, options);
+	}
+#endif
 out:
 	if (mr == MACH_RCV_INVALID_DATA) {
 		msgr->msgr_msg_size     = 0;

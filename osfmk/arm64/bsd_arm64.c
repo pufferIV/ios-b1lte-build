@@ -27,6 +27,9 @@
  */
 
 #ifdef  MACH_BSD
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_diag.h>
+#endif
 #include <mach_ldebug.h>
 
 #include <mach/kern_return.h>
@@ -296,6 +299,10 @@ mach_syscall(struct arm_saved_state *state)
 
 
 	retval = mach_call(&args);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* User stack reads only after the native trap returns, with no IPC locks. */
+	b2l_diag_checkpoint();
+#endif
 
 skip_machcall:
 

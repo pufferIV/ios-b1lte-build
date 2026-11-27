@@ -103,6 +103,9 @@ bsd/dev/dtrace/fasttrap.c		optional config_dtrace
 bsd/dev/random/randomdev.c		standard
 
 bsd/dev/memdev.c			standard
+bsd/dev/b2l_ufs_core.c			optional b2l
+bsd/dev/b2l_ufs_disk.c			optional b2l
+bsd/dev/b2l_ufs_transport.c		optional b2l
 bsd/dev/mem.c				standard
 bsd/dev/munge.c 			optional config_requires_u32_munging
 bsd/dev/unix_startup.c			standard
@@ -380,6 +383,9 @@ bsd/security/audit/audit_syscalls.c		standard
 bsd/security/audit/audit_worker.c		optional config_audit
 
 bsd/pthread/pthread_shims.c		standard
+bsd/pthread/b2l_pthread_init.c		optional b2l
+bsd/pthread/b2l_pthread_support.c		optional b2l
+bsd/pthread/b2l_pthread_synch.c		optional b2l
 bsd/pthread/pthread_priority.c		standard
 bsd/pthread/pthread_workqueue.c		standard
 
@@ -624,3 +630,59 @@ bsd/skywalk/packet/packet_kern.c		optional skywalk bound-checks
 bsd/skywalk/packet/pbufpool.c			optional skywalk bound-checks
 bsd/skywalk/packet/pbufpool_kern.c		optional skywalk bound-checks
 bsd/dev/cpu_copy_in_cksum_gen.c			optional skywalk bound-checks
+
+# Pinned OSS hfs-715.120.4, staged by scripts/stage-hfs.py.
+bsd/b2l_hfs/upstream/core/BTree.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeAllocate.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeMiscOps.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeNodeOps.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeNodeReserve.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeScanner.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeTreeOps.c	optional b2l
+bsd/b2l_hfs/upstream/core/BTreeWrapper.c	optional b2l
+bsd/b2l_hfs/upstream/core/CatalogUtilities.c	optional b2l
+bsd/b2l_hfs/upstream/core/FileExtentMapping.c	optional b2l
+bsd/b2l_hfs/upstream/core/FileIDsServices.c	optional b2l
+bsd/b2l_hfs/upstream/core/MacOSStubs.c	optional b2l
+bsd/b2l_hfs/upstream/core/UnicodeWrappers.c	optional b2l
+bsd/b2l_hfs/upstream/core/VolumeAllocation.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_attrlist.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_btreeio.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_catalog.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_chash.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_cnode.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_cprotect.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_endian.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_extents.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_fsinfo.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_hotfiles.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_journal.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_link.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_lookup.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_notification.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_quota.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_readwrite.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_resize.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_search.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_vfsops.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_vfsutils.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_vnops.c	optional b2l
+bsd/b2l_hfs/upstream/core/hfs_xattr.c	optional b2l
+bsd/b2l_hfs/upstream/core/rangelist.c	optional b2l
+bsd/b2l_hfs/b2l_hfs_iokit.c	optional b2l
+bsd/kern/b2l_root_policy.c	optional b2l
+bsd/kern/b2l_sandbox.c	optional b2l
+
+bsd/kern/b2l_amfi.c optional b2l
+bsd/kern/b2l_amfi_metadata.c optional b2l
+
+bsd/dev/b2l_ufs_aux.c optional b2l
+
+# Automatic native-instruction cache (original sources).
+bsd/kern/b2l_native_cache.c optional b2l
+bsd/kern/b2l_cache_core.c optional b2l
+bsd/kern/CacheHfs.c optional b2l
+bsd/kern/CacheSha.c optional b2l
+
+bsd/kern/b2l_persona_seed.c optional b2l
+bsd/kern/b2l_diag.c optional b2l

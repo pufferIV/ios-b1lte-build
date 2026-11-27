@@ -35,6 +35,10 @@
 #include <arm/trap_internal.h> /* for IS_ARM_GDB_TRAP() et al */
 #include <arm64/proc_reg.h>
 #include <arm64/machine_machdep.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <arm64/b2l_arm64e_compat.h>
+#include <arm64/b2l_early.h>
+#endif
 #include <kern/cpc.h>
 #include <arm64/instructions.h>
 
@@ -624,6 +628,10 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
 
 	ss_valid = is_saved_state64(ss);
 	arm_saved_state64_t *state = saved_state64(ss);
+#if defined(B2L)
+    extern void b2l_early_fault(const char *, uint64_t, uint64_t, uint64_t, uint64_t);
+    if (ss_valid) b2l_early_fault(msg, state->pc, state->lr, state->esr, state->far);
+#endif
 
 	os_atomic_cmpxchg(&original_faulting_state, NULL, state, seq_cst);
 
@@ -783,6 +791,20 @@ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused
 #endif /* CONFIG_XNUPOST */
 
 	ASSERT_CONTEXT_SANITY(context);
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	/* At most one record per EC. Direct early output avoids console locks
+	 * while an exception may have interrupts masked. No user memory reads. */
+	if (b2l_arm64e_compat_enabled() && is_saved_state64(state) &&
+	    PSR64_IS_USER64(get_saved_state_cpsr(state))) {
+		static uint64_t seen_classes;
+		uint64_t bit = UINT64_C(1) << (unsigned)class;
+		if (!(os_atomic_or_orig(&seen_classes, bit, relaxed) & bit)) {
+			b2l_early_trace("B2L EL0: sync ec=0x%x pc=0x%llx lr=0x%llx far=0x%llx esr=0x%llx x16=0x%llx\n",
+			    (unsigned)class, get_saved_state_pc(state), get_saved_state_lr(state),
+			    (uint64_t)far, esr, get_saved_state_reg(state, 16));
+		}
+	}
+#endif
 
 	task_vtimer_check(thread);
 
@@ -1189,7 +1211,37 @@ handle_uncategorized(arm_saved_state_t *state)
 	mach_msg_type_number_t     numcodes  = 2;
 	uint32_t                   instr     = 0;
 
-	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	static unsigned instruction_read_samples;
+	bool read_trace = os_atomic_load(&instruction_read_samples, relaxed) < 2 &&
+	    os_atomic_inc_orig(&instruction_read_samples, relaxed) < 2;
+	if (read_trace) b2l_early_trace("B2L TRAP: instruction fetch32 begin pc=0x%llx\n", get_saved_state_pc(state));
+#endif
+	int instruction_read_error __unused;
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (b2l_arm64e_compat_enabled() && is_saved_state64(state) && PSR64_IS_USER64(get_saved_state_cpsr(state)))
+		instruction_read_error = copyin_atomic32(get_saved_state_pc(state), &instr);
+	else
+#endif
+		instruction_read_error = COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
+
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (read_trace) b2l_early_trace("B2L TRAP: instruction fetch32 result=%d insn=0x%x\n", instruction_read_error, instr);
+	uint64_t original_pc = get_saved_state_pc(state);
+	if (b2l_arm64e_compat_emulate(state, instr)) {
+		static unsigned emulated_samples;
+		if (os_atomic_load(&emulated_samples, relaxed) < 4 &&
+		    os_atomic_inc_orig(&emulated_samples, relaxed) < 4)
+			b2l_early_trace("B2L ARM64e: emulated pc=0x%llx insn=0x%x next=0x%llx\n", original_pc, instr, get_saved_state_pc(state));
+		return;
+	}
+	if (b2l_arm64e_compat_enabled() && is_saved_state64(state) && PSR64_IS_USER64(get_saved_state_cpsr(state))) {
+		static unsigned unhandled_samples;
+		if (os_atomic_load(&unhandled_samples, relaxed) < 4 &&
+		    os_atomic_inc_orig(&unhandled_samples, relaxed) < 4)
+			b2l_early_trace("B2L ARM64e: unhandled-or-fault pc=0x%llx insn=0x%x\n", original_pc, instr);
+	}
+#endif
 
 #if CONFIG_DTRACE
 
@@ -2999,6 +3051,13 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
 	__builtin_unreachable();
 }
 
+#if defined(B2L)
+extern void cpu_signal_handler(void);
+extern uint32_t b2l_irq_ack(void);
+extern void b2l_irq_eoi(uint32_t iar);
+extern void b2l_irq_record(unsigned intid);
+#endif
+
 void
 sleh_irq(arm_saved_state_t *state)
 {
@@ -3010,7 +3069,32 @@ sleh_irq(arm_saved_state_t *state)
 
 	sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
 
-#if USE_APPLEARMSMP
+#if defined(B2L)
+	if (b2l_arm64e_compat_enabled() && is_saved_state64(state) && PSR64_IS_USER64(get_saved_state_cpsr(state))) {
+		static unsigned user_irq_samples;
+		if (os_atomic_load(&user_irq_samples, relaxed) < 2 &&
+		    os_atomic_inc_orig(&user_irq_samples, relaxed) < 2)
+			b2l_early_trace("B2L EL0: IRQ sampled pc=0x%llx lr=0x%llx\n", get_saved_state_pc(state), get_saved_state_lr(state));
+	}
+	uint32_t iar = b2l_irq_ack();
+	unsigned intid = iar & 0x3ffU;
+	/* GICv2 reserves 1020..1023 as special/spurious acknowledgements. */
+	if (intid < 1020) {
+		b2l_irq_record(intid);
+		if (intid == B2L_TIMER_INTID) {
+			cdp->cpu_decrementer = -1;
+			ml_interrupt_masked_debug_start(rtclock_intr, DBG_INTR_TYPE_TIMER);
+			rtclock_intr(TRUE);
+			ml_interrupt_masked_debug_end();
+		} else if (intid == 1) {
+			cpu_signal_handler();
+		} else {
+			b2l_irq_eoi(iar);
+			panic("B2L GIC: unexpected unregistered IRQ %u", intid);
+		}
+		b2l_irq_eoi(iar);
+	}
+#elif USE_APPLEARMSMP
 	PE_handle_ext_interrupt();
 #else
 	/* Run the registered interrupt handler. */

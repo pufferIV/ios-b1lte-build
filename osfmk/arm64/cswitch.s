@@ -317,6 +317,24 @@ LEXT(machine_load_context)
 	load_general_registers 	x1, 2
 	set_process_dependent_keys_and_sync_context	x0, x1, x2, x3, w4
 	mov		x0, #0								// Clear argument to thread_continue
+#if defined(B2L)
+    adrp x16, EXT(b2l_smp_mailbox)@page
+    add x16, x16, EXT(b2l_smp_mailbox)@pageoff
+    mrs x17, MPIDR_EL1
+    ubfx x17, x17, #8, #8
+    cmp x17, #6
+    b.hs Lb2l_context_record_done
+    add x16, x16, x17, lsl #7
+    str lr, [x16, #8]
+    str x0, [x16, #16]
+    mov x17, sp
+    str x17, [x16, #24]
+    mov x17, #18
+    str x17, [x16]
+    dc civac, x16
+    dsb sy
+Lb2l_context_record_done:
+#endif
 	cswitch_epilogue
 
 /*

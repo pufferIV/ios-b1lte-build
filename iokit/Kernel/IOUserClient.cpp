@@ -1575,6 +1575,13 @@ OSObject *
 IOUserClient::copyClientEntitlement( task_t task,
     const char * entitlement )
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!amfi || amfi->OSEntitlements.version < OSENTITLEMENTS_INTERFACE_VERSION ||
+	    !amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc) {
+		return NULL;
+	}
+#endif
+
 	void *entitlement_object = NULL;
 
 	if (task == NULL) {
@@ -1599,7 +1606,11 @@ IOUserClient::copyClientEntitlement( task_t task,
 	if (ret != KERN_SUCCESS) {
 		return NULL;
 	}
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (entitlement_object == NULL) return NULL;
+#else
 	assert(entitlement_object != NULL);
+#endif
 
 	return (OSObject*)entitlement_object;
 }
@@ -1610,6 +1621,10 @@ IOUserClient::copyClientEntitlementVnode(
 	off_t offset,
 	const char *entitlement)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (!vnode || !entitlement) return NULL;
+#endif
+
 	OSDictionary *entitlements;
 	OSObject *value;
 
@@ -2728,6 +2743,112 @@ is_io_service_match_property_table_bin(
 	return internal_io_service_match_property_table(service, matching, matchingCnt, matches);
 }
 
+
+#include <pexpert/arm64/board_config.h>   /* B1L-0153: defines B2L */
+#include <pexpert/pexpert.h>
+#if defined(B2L)
+/* B1L-0153 (WiFi diagnostic, read only): which IOKit services the Wi-Fi daemons look up and
+ * open, and whether they are found, in the persistent log. Only processes whose name holds
+ * "wifi"/"WiFi"/"80211"; at most 400 lines a boot. Kill switch: b2l_iokit_trace=0. */
+#include <arm64/b2l_diag.h>
+extern "C" void proc_selfname(char *buf, int size);
+static unsigned b2l_iokit_trace_lines;
+static bool
+b2l_iokit_trace_wanted(char *who, int size)
+{
+	static int on = -1;
+	if (on < 0) {
+		int v = 1;
+		PE_parse_boot_argn("b2l_iokit_trace", &v, sizeof(v));
+		on = v ? 1 : 0;
+	}
+	if (!on || b2l_iokit_trace_lines >= 400) {
+		return false;
+	}
+	proc_selfname(who, size);
+	/* B1L-0159: + configd, whose KernelEventMonitor never lists the interfaces (158) */
+	return strnstr(who, "wifi", size) || strnstr(who, "WiFi", size) || strnstr(who, "80211", size) ||
+	       strcmp(who, "configd") == 0;
+}
+static void
+b2l_iokit_trace_match(const char *what, OSDictionary *dict, bool found)
+{
+	char who[32];
+	if (!dict || !b2l_iokit_trace_wanted(who, sizeof(who))) {
+		return;
+	}
+	OSSerialize *s = OSSerialize::withCapacity(512);
+	if (s && dict->serialize(s)) {
+		char text[300];
+		strlcpy(text, s->text(), sizeof(text));
+		for (char *c = text; *c; c++) {
+			if (*c == '\n' || *c == '\t') {
+				*c = ' ';
+			}
+		}
+		b2l_iokit_trace_lines++;
+		b2l_diag_record("B2L IOKIT %s %s found=%d %s\n", who, what, found, text);
+	}
+	OSSafeReleaseNULL(s);
+}
+/* B1L-0277 (audio): /product product-id (D94's, B2LPlatformExpert) is what MGGetProductType() matches; audiomxd's
+ * VirtualAudio needs it (ProductID 43), but backboardd aborts with it (0275: CoreAnimation wants the D94's SILManager).
+ * With b2l_product_id=2 (default) only audiomxd reads it by name; everyone else gets "not found", as before 0275.
+ * shortcut: the whole-dictionary reads (get_properties*) still list it; fine while MG asks by name. */
+static bool
+b2l_hide_product_id(IORegistryEntry *entry, const char *name)
+{
+	static int mode = -1, chip_mode = -1;
+	/* B1L-0283: /chosen chip-id and unique-chip-id (B2LPlatformExpert, synthetic) only for the Apple identity
+	 * daemons (akd: SDID/Stable-ID, anisette); b2l_chip_id=2 default, 1 every process. */
+	if (strcmp(name, "chip-id") == 0 || strcmp(name, "unique-chip-id") == 0) {
+		if (chip_mode < 0) {
+			int v = 2;
+			PE_parse_boot_argn("b2l_chip_id", &v, sizeof(v));
+			chip_mode = v;
+		}
+		if (chip_mode != 2) {
+			return false;
+		}
+		IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+		bool is_chosen = chosen == entry;
+		OSSafeReleaseNULL(chosen);
+		if (!is_chosen) {
+			return false;
+		}
+		static const char *const allowed[] = {"akd", "adid", "appleaccountd", "fairplaydeviceidentityd", "mobileactivationd"};
+		char who[32];
+		proc_selfname(who, sizeof(who));
+		for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
+			if (strcmp(who, allowed[i]) == 0) {
+				return false;
+			}
+		}
+		return true;
+	}
+	if (strcmp(name, "product-id") != 0) {
+		return false;
+	}
+	if (mode < 0) {
+		int v = 2;
+		PE_parse_boot_argn("b2l_product_id", &v, sizeof(v));
+		mode = v;
+	}
+	if (mode != 2) {
+		return false;
+	}
+	IORegistryEntry *product = IORegistryEntry::fromPath("/product", gIODTPlane);
+	bool is_product = product == entry;
+	OSSafeReleaseNULL(product);
+	if (!is_product) {
+		return false;
+	}
+	char who[32];
+	proc_selfname(who, sizeof(who));
+	return strcmp(who, "audiomxd") != 0;
+}
+#endif /* B2L */
+
 static kern_return_t
 internal_io_service_get_matching_services(
 	mach_port_t main_port,
@@ -2750,6 +2871,13 @@ internal_io_service_get_matching_services(
 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
 		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
 		kr = kIOReturnSuccess;
+#if defined(B2L)
+		if (b2l_iokit_trace_lines < 400) {
+			IOService *one = IOService::copyMatchingService(dict);
+			b2l_iokit_trace_match("services", dict, one != NULL);
+			OSSafeReleaseNULL(one);
+		}
+#endif
 	} else {
 		kr = kIOReturnBadArgument;
 	}
@@ -2833,6 +2961,9 @@ internal_io_service_get_matching_service(
 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
 		*service = IOService::copyMatchingService( dict );
 		kr = *service ? kIOReturnSuccess : kIOReturnNotFound;
+#if defined(B2L)
+		b2l_iokit_trace_match("service", dict, *service != NULL);
+#endif
 	} else {
 		kr = kIOReturnBadArgument;
 	}
@@ -2936,6 +3067,17 @@ internal_io_service_add_notification(
 			continue;
 		}
 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
+#if defined(B2L)
+		/* B1L-0159: what a traced process waits for, and whether it is there now */
+		{
+			char who[32];
+			if (b2l_iokit_trace_wanted(who, sizeof(who))) {
+				IOService * one = IOService::copyMatchingService(dict);
+				b2l_iokit_trace_match(notification_type, dict, one != NULL);
+				OSSafeReleaseNULL(one);
+			}
+		}
+#endif
 
 		if ((sym == gIOPublishNotification)
 		    || (sym == gIOFirstPublishNotification)) {
@@ -3704,6 +3846,11 @@ is_io_registry_entry_get_property_bytes(
 		return kIOReturnNotPermitted;
 	}
 #endif
+#if defined(B2L)
+	if (b2l_hide_product_id(entry, property_name)) {
+		return kIOReturnNotFound;
+	}
+#endif
 
 	obj = IOCopyPropertyCompatible(entry, property_name);
 	if (!obj) {
@@ -3772,6 +3919,11 @@ is_io_registry_entry_get_property(
 		return kIOReturnNotPermitted;
 	}
 #endif
+#if defined(B2L)
+	if (b2l_hide_product_id(entry, property_name)) {
+		return kIOReturnNotFound;
+	}
+#endif
 
 	obj = IOCopyPropertyCompatible(entry, property_name);
 	if (!obj) {
@@ -3817,6 +3969,11 @@ is_io_registry_entry_get_property_recursively(
 #if CONFIG_MACF
 	if (0 != mac_iokit_check_get_property(kauth_cred_get(), entry, property_name)) {
 		return kIOReturnNotPermitted;
+	}
+#endif
+#if defined(B2L)
+	if (b2l_hide_product_id(entry, property_name)) {
+		return kIOReturnNotFound;
 	}
 #endif
 
@@ -4007,6 +4164,11 @@ is_io_registry_entry_get_property_bin_buf(
 #if CONFIG_MACF
 	if (0 != mac_iokit_check_get_property(kauth_cred_get(), entry, property_name)) {
 		return kIOReturnNotPermitted;
+	}
+#endif
+#if defined(B2L)
+	if (b2l_hide_product_id(entry, property_name)) {
+		return kIOReturnNotFound;
 	}
 #endif
 
@@ -4392,6 +4554,15 @@ is_io_service_open_extended(
 
 	CHECK( IOService, _service, service );
 
+#if defined(B2L)
+	{
+		char who[32];
+		if (b2l_iokit_trace_wanted(who, sizeof(who))) {
+			b2l_iokit_trace_lines++;
+			b2l_diag_record("B2L IOKIT %s open %s type %u\n", who, service->getMetaClass()->getClassName(), connect_type);
+		}
+	}
+#endif
 	if (!owningTask) {
 		return kIOReturnBadArgument;
 	}

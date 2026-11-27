@@ -72,6 +72,9 @@
  * Version 2.0.
  */
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_amfi.h"
+#endif
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/filedesc.h>
@@ -2841,6 +2844,28 @@ outdrop:
 	return sys_fcntl_outdrop(p, fd, fp, vp, error);
 }
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include "b2l_amfi_detached.h"
+/* Unsigned development registration never attaches a cs_blob or signs VM pages. */
+static int
+b2l_unsigned_cache_extent(off_t file_size, off_t file_start,
+    uint64_t blob_start, uint64_t blob_size, off_t *extent)
+{
+	if (file_size < 0 || file_start < 0 || file_start > file_size || blob_size == 0) {
+		return EINVAL;
+	}
+	if (blob_size > 40ULL * 1024ULL * 1024ULL) {
+		return E2BIG;
+	}
+	uint64_t available = (uint64_t)(file_size - file_start);
+	if (blob_start > available || blob_size > available - blob_start) {
+		return EINVAL;
+	}
+	*extent = file_size - file_start;
+	return 0;
+}
+#endif
+
 int
 sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 {
@@ -4121,6 +4146,40 @@ sys_fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 			goto outdrop;
 		}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+        if (cmd == F_ADDSIGS && b2l_amfi_active()) {
+            error = b2l_detached_cache_map(p, vp, &fs);
+            if (error != ENOTSUP) {
+                vnode_put(vp);
+                if (error) goto outdrop;
+                break;
+            }
+            error = 0; /* Unknown files keep the stock F_ADDSIGS path. */
+        }
+		if (cmd == F_ADDFILESIGS_RETURN && !cs_system_enforcement()) {
+			off_t file_size = 0, extent = 0;
+			error = vnode_vtype(vp) == VREG ? vnode_size(vp, &file_size, &context) : EINVAL;
+			if (error == 0) {
+				error = b2l_unsigned_cache_extent(file_size, fs.fs_file_start,
+				    fs.fs_blob_start, fs.fs_blob_size, &extent);
+			}
+			if (error == 0) {
+				/* This is an unsigned file extent, not a verified code limit. */
+				error = copyout(&extent, argp, sizeof(extent));
+				static uint32_t reports;
+				if (error == 0 && os_atomic_inc_orig(&reports, relaxed) < 4) {
+					printf("B2L cache: unsigned registration extent=%llu\n",
+					    (unsigned long long)extent);
+				}
+			}
+			vnode_put(vp);
+			if (error) {
+				goto outdrop;
+			}
+			break;
+		}
+#endif
+
 		/*
 		 * First check if we have something loaded a this offset
 		 */
@@ -4441,8 +4500,19 @@ dropboth:
 		}
 
 		blob = ubc_cs_blob_get(vp, CPU_TYPE_ANY, CPU_SUBTYPE_ANY, sigsinfo.fg_file_start);
-		if (blob == NULL) {
-			error = ENOENT;
+        if (blob == NULL) {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+            if (sigsinfo.fg_info_request == GETSIGSINFO_PLATFORM_BINARY &&
+                b2l_amfi_vnode_has_cdhash(vp, sigsinfo.fg_file_start)) {
+                sigsinfo.fg_sig_is_platform = 1;
+                error = copyout(&sigsinfo.fg_sig_is_platform,
+                    (vm_address_t)argp + offsetof(struct fgetsigsinfo, fg_sig_is_platform),
+                    sizeof(sigsinfo.fg_sig_is_platform));
+                vnode_put(vp);
+                goto outdrop;
+            }
+#endif
+            error = ENOENT;
 			vnode_put(vp);
 			goto outdrop;
 		}

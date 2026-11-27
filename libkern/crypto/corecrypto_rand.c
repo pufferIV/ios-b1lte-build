@@ -29,6 +29,14 @@
 #include <libkern/crypto/crypto_internal.h>
 #include <corecrypto/ccrng.h>
 #include <libkern/crypto/rand.h>
+#if defined(ARM64_BOARD_CONFIG_B2L)
+#include <sys/random.h>
+/* Internal XNU declaration from kern/misc_protos.h, not exported to libkern. */
+extern uint64_t early_random(void);
+#include <limits.h>
+#include <kern/assert.h>
+#include "b2l_kmem_random.h"
+#endif
 
 int
 cc_rand_generate(void *out, size_t outlen)
@@ -43,6 +51,19 @@ cc_rand_generate(void *out, size_t outlen)
 		}
 	}
 
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (g_crypto_funcs == NULL) {
+		/* Genuine boot-seeded early DRBG, then the registered kernel DRBG. */
+		uint8_t *cursor = out;
+		while (outlen != 0) {
+			u_int chunk = outlen > UINT_MAX ? UINT_MAX : (u_int)outlen;
+			read_frandom(cursor, chunk);
+			cursor += chunk;
+			outlen -= chunk;
+		}
+		return 0;
+	}
+#endif
 	return error;
 }
 
@@ -58,6 +79,12 @@ crypto_random_generate(
 	void *random,
 	size_t random_size)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (g_crypto_funcs == NULL) {
+		b2l_kmem_generate(ctx, random, random_size);
+		return;
+	}
+#endif
 	g_crypto_funcs->random_generate_fn(ctx, random, random_size);
 }
 
@@ -67,12 +94,22 @@ crypto_random_uniform(
 	uint64_t bound,
 	uint64_t *random)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (g_crypto_funcs == NULL) {
+		assert(bound != 0);
+		*random = b2l_kmem_bounded(ctx, bound);
+		return;
+	}
+#endif
 	g_crypto_funcs->random_uniform_fn(ctx, bound, random);
 }
 
 size_t
 crypto_random_kmem_ctx_size(void)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (g_crypto_funcs == NULL) return sizeof(struct b2l_kmem_rng);
+#endif
 	return g_crypto_funcs->random_kmem_ctx_size_fn();
 }
 
@@ -80,5 +117,11 @@ void
 crypto_random_kmem_init(
 	crypto_random_ctx_t ctx)
 {
+#if defined(ARM64_BOARD_CONFIG_B2L)
+	if (g_crypto_funcs == NULL) {
+		((struct b2l_kmem_rng *)ctx)->state = early_random();
+		return;
+	}
+#endif
 	g_crypto_funcs->random_kmem_init_fn(ctx);
 }

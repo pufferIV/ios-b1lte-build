@@ -8815,6 +8815,17 @@ kev_attach(struct socket *so, __unused int proto, __unused struct proc *p)
 
 	ev_pcb->evp_socket = so;
 	ev_pcb->evp_vendor_code_filter = 0xffffffff;
+#if defined(B2L)
+	/* B1L-0158: does configd open its kernel event socket (Wi-Fi: en0 never reaches its interface list) */
+	{
+		static unsigned said;
+		char who[32] = "?";
+		proc_selfname(who, sizeof(who));
+		if (strcmp(who, "configd") == 0 && said++ < 20) {
+			printf("B2L KEV: configd opens an event socket %p\n", so);
+		}
+	}
+#endif
 
 	so->so_pcb = (caddr_t) ev_pcb;
 	lck_rw_lock_exclusive(&kev_rwlock);
@@ -8922,12 +8933,20 @@ kev_post_msg_internal(struct kev_msg *event_msg, int wait)
 		total_size += event_msg->dv[i].data_length;
 	}
 
-	if (total_size > MLEN) {
-		os_atomic_inc(&kevtstat.kes_toobig, relaxed);
-		return EMSGSIZE;
-	}
+#if defined(B2L)
+	/* B1L-0204: Apple80211's ASSOC_DONE of iOS 26 carries 464 bytes (bsd/dev/b2l_hakios_apple80211.c): a cluster */
+	if (total_size > MLEN && total_size <= MCLBYTES) {
+		m = m_getcl(wait, MT_DATA, 0);
+	} else
+#endif
+	{
+		if (total_size > MLEN) {
+			os_atomic_inc(&kevtstat.kes_toobig, relaxed);
+			return EMSGSIZE;
+		}
 
-	m = m_get(wait, MT_DATA);
+		m = m_get(wait, MT_DATA);
+	}
 	if (m == 0) {
 		os_atomic_inc(&kevtstat.kes_nomem, relaxed);
 		return ENOMEM;
@@ -9048,6 +9067,17 @@ kev_control(struct socket *so,
 		ev_pcb->evp_vendor_code_filter = kev_req->vendor_code;
 		ev_pcb->evp_class_filter = kev_req->kev_class;
 		ev_pcb->evp_subclass_filter  = kev_req->kev_subclass;
+#if defined(B2L)
+		{
+			static unsigned said;
+			char who[32] = "?";
+			proc_selfname(who, sizeof(who));
+			if (strcmp(who, "configd") == 0 && said++ < 20) {
+				printf("B2L KEV: configd filter %p vendor %u class %u subclass %u\n", so,
+				    kev_req->vendor_code, kev_req->kev_class, kev_req->kev_subclass);
+			}
+		}
+#endif
 		break;
 	case SIOCGKEVFILT:
 		ev_pcb = (struct kern_event_pcb *) so->so_pcb;
