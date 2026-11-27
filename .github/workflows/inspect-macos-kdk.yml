@@ -9,58 +9,34 @@ permissions:
 jobs:
   inspect:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository }}
           ref: beyond2lte-port
-          token: ${{ github.token }}
           path: project
 
       - name: Checkout modified XNU
         uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository }}
           ref: b2l-work-backup-20261127
-          token: ${{ github.token }}
           path: project/xnu
 
       - name: Verify source revisions
         run: |
-          echo "===== PROJECT ====="
-          git -C project rev-parse HEAD
-          git -C project status --short
-
-          echo "===== XNU ====="
-          git -C project/xnu rev-parse HEAD
-          git -C project/xnu status --short
-
           test "$(git -C project/xnu rev-parse HEAD)" = \
             "2db280759a22426bc45ba048c93dfb959050f723"
+          test "$(git -C project/xnu rev-parse HEAD~0)" = \
+            "2db280759a22426bc45ba048c93dfb959050f723"
+          git -C project rev-parse HEAD
+          git -C project/xnu rev-parse HEAD
 
       - name: Select Xcode 26.5
         run: |
-          XCODE_APP=""
-          for app in /Applications/Xcode*.app; do
-            [ -d "$app" ] || continue
-            version=$(/usr/libexec/PlistBuddy \
-              -c 'Print :CFBundleShortVersionString' \
-              "$app/Contents/Info.plist" 2>/dev/null || true)
-            echo "$app : $version"
-            if [[ "$version" == 26.5* ]]; then
-              XCODE_APP="$app"
-            fi
-          done
-
-          if [[ -z "$XCODE_APP" ]]; then
-            echo "Xcode 26.5 introuvable sur ce runner."
-            exit 1
-          fi
-
-          sudo xcode-select --switch "$XCODE_APP/Contents/Developer"
+          sudo xcode-select --switch \
+            /Applications/Xcode_26.5.app/Contents/Developer
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk macosx --show-sdk-path
@@ -75,18 +51,20 @@ jobs:
             --pattern "Kernel_Debug_Kit_26.5_build_25F71.dmg" \
             --dir "$RUNNER_TEMP/kdk"
 
-          ls -lh "$RUNNER_TEMP/kdk"
-          shasum -a 256 "$RUNNER_TEMP/kdk/Kernel_Debug_Kit_26.5_build_25F71.dmg"
-
-      - name: Inspect KDK disk image
+      - name: Install KDK
         run: |
           DMG="$RUNNER_TEMP/kdk/Kernel_Debug_Kit_26.5_build_25F71.dmg"
           MOUNT="$RUNNER_TEMP/kdk-mount"
 
           mkdir -p "$MOUNT"
           hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT"
+          trap 'hdiutil detach "$MOUNT" || true' EXIT
 
-          echo "===== CONTENU DU KDK ====="
-          find "$MOUNT" -maxdepth 4 -print
+          test -f "$MOUNT/KernelDebugKit.pkg"
+          sudo installer -pkg "$MOUNT/KernelDebugKit.pkg" -target /
 
-          hdiutil detach "$MOUNT"
+          echo "===== KDK INSTALLE ====="
+          find /Library/Developer/KDKs -maxdepth 4 -print
+          echo "===== KDKROOT CANDIDATES ====="
+          find /Library/Developer/KDKs -maxdepth 5 \
+            \( -name KDK_SDK -o -name KDKSystem -o -name System \) -print
