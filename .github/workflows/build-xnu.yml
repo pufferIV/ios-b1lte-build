@@ -66,6 +66,7 @@ jobs:
           set -o pipefail
 
           export KDKROOT="/Library/Developer/KDKs/KDK_26.5_25F71.kdk"
+          export B2L_XNU_SHA="2db280759a22426bc45ba048c93dfb959050f723"
           export B2L_DEPSROOT="$RUNNER_TEMP/b2l-deps"
           export BUILD_JOBS=4
           export BUILD_MEMORY_BYTES=12884901888
