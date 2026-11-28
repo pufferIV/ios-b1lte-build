@@ -115,6 +115,8 @@ jobs:
             "$B2L_DEPSROOT/usr/local/include/kernel/os/firehose_types_private.h"
           cp project/xnu/libkern/firehose/tracepoint_private.h \
             "$B2L_DEPSROOT/usr/local/include/kernel/os/tracepoint_private.h"
+          cp project/xnu/libkern/firehose/chunk_private.h \
+            "$B2L_DEPSROOT/usr/local/include/kernel/os/chunk_private.h"
 
           # Exporter les headers BSD
           mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/sys"
