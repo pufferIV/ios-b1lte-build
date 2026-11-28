@@ -27,7 +27,7 @@ jobs:
 
       - name: Verify XNU revision
         run: |
-          EXPECTED="2db280759a22426bc45ba048c93dfb959050f723"
+          EXPECTED="a251b42bf0dbbc8271c000a138d2b9d8731bc027"
           ACTUAL="$(git -C project/xnu rev-parse HEAD)"
           echo "XNU: $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
@@ -205,7 +205,7 @@ jobs:
           set -o pipefail
 
           export KDKROOT="/Library/Developer/KDKs/KDK_26.5_25F71.kdk"
-          export B2L_XNU_SHA="2db280759a22426bc45ba048c93dfb959050f723"
+          export B2L_XNU_SHA="a251b42bf0dbbc8271c000a138d2b9d8731bc027"
           export B2L_DEPSROOT="$RUNNER_TEMP/b2l-deps"
           export BUILD_JOBS=4
           export BUILD_MEMORY_BYTES=12884901888
