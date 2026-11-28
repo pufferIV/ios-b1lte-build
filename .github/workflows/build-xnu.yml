@@ -125,6 +125,24 @@ jobs:
           cp -R project/xnu/osfmk/machine/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/machine/"
 
+          # Exporter les types BSD spécifiques à ARM64
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/arm"
+          cp -R project/xnu/bsd/arm/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/arm/"
+
+          # Utiliser machine/types.h de XNU BSD pour ARM64
+          cp project/xnu/bsd/machine/types.h \
+            "$B2L_DEPSROOT/usr/local/include/kernel/machine/types.h"
+
+          # Résolution de l'include relatif "arm/types.h"
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/machine/arm"
+          cp -R project/xnu/bsd/arm/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/machine/arm/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/machine/types.h"
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/machine/arm/types.h"
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/arm/_types.h"
+
           # Exporter les headers VM nécessaires à Firehose
           mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/vm"
           cp -R project/xnu/osfmk/vm/. \
