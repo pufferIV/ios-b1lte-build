@@ -4,7 +4,7 @@
  */
 #include <pexpert/pexpert.h>
 #include <kern/kalloc.h>   /* B1L-0149: WiFi firmware buffers */
-#include "b2l_userspace_payload.h"
+/* Native userspace bootstrap payload omitted in this build. */
 #include "b2l_springboard_payload.h"
 #include "b2l_apps_payload_compare.h"
 static int b2l_apps_cache_ready;
@@ -66,7 +66,7 @@ static int b2l_apps_sync_payload(vnode_t vp,const unsigned char *data,size_t byt
         size_t n=size-offset;if(n>sizeof(check))n=sizeof(check);int resid=0;
         error=vn_rdwr(UIO_READ,vp,(caddr_t)check,(int)n,(off_t)offset,UIO_SYSSPACE,0,kauth_cred_get(),&resid,current_proc());
         if(error||resid||!b2l_apps_payload_equal(data,bytes,offset,check,n,
-            !writing&&mode==0755&&data==b2l_apps_executable))return error?error:EIO;
+            false))return error?error:EIO;
         offset+=n;
     }
     if(!writing)return 0;
@@ -265,15 +265,6 @@ static void b2l_userspace_before_init(void)
         printf("B2L APPS: system-app layout active; installer launcher not published\n");
         return;
     }
-    error=0;
-    static const char *const dirs[]={"/usr/local","/usr/local/libexec","/System/Library/LaunchDaemons","/private/var/db"};
-    for(unsigned i=0;i<sizeof(dirs)/sizeof(dirs[0]);i++)if((error=b2l_apps_directory(dirs[i],ctx)))goto out;
-    error=b2l_apps_publish("/usr/local/libexec/b2l-system-app-bootstrap-v4","/usr/local/libexec/.b2l-system-app-bootstrap-v4",b2l_apps_executable,sizeof(b2l_apps_executable),0755,ctx);
-    if(error)goto out;
-    error=b2l_apps_publish("/System/Library/LaunchDaemons/dev.b2l.system-app-bootstrap-v4.plist","/System/Library/LaunchDaemons/.b2l-system-app-bootstrap-v4.plist",b2l_apps_job,sizeof(b2l_apps_job),0644,ctx);
-    if(error)goto out;
-    error=b2l_apps_publish("/private/var/db/b2l-launchd-bootstrap-v5.plist","/private/var/db/.b2l-launchd-bootstrap-v5",b2l_apps_launch_cache,sizeof(b2l_apps_launch_cache),0644,ctx);
-    if(!error)error=VFS_SYNC(vnode_mount(rootvnode),MNT_WAIT,ctx);
-    if(!error)b2l_apps_cache_ready=1;
-out:printf("B2L APPS: native migration bootstrap publication error=%d\n",error);
+    printf("B2L APPS: native migration bootstrap disabled (payload unavailable)\\n");
+    return;
 }
