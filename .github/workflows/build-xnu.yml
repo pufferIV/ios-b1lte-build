@@ -125,6 +125,13 @@ jobs:
           cp -R project/xnu/osfmk/machine/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/machine/"
 
+          # Exporter les headers VM nécessaires à Firehose
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/vm"
+          cp -R project/xnu/osfmk/vm/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/vm/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/vm/vm_kern.h"
+
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/machine/cpu_number.h"
 
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/kern/debug.h"
