@@ -110,6 +110,10 @@ jobs:
           cp -R project/xnu/libkern/os/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/os/"
 
+          # Exporter les types privés Firehose de XNU
+          cp project/xnu/libkern/firehose/firehose_types_private.h \
+            "$B2L_DEPSROOT/usr/local/include/kernel/os/firehose_types_private.h"
+
           # Exporter les headers BSD
           mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/sys"
           cp -R project/xnu/bsd/sys/. \
