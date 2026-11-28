@@ -95,7 +95,7 @@ jobs:
 
           test -x "$B2L_DEPSROOT/usr/local/libexec/availability.pl"
 
-            - name: Prepare libdispatch
+      - name: Prepare libdispatch
         env:
           B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
           B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
