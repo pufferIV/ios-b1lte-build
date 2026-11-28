@@ -1,3 +1,4 @@
+
 name: Build B2L XNU kernel
 
 on:
@@ -94,7 +95,7 @@ jobs:
 
           test -x "$B2L_DEPSROOT/usr/local/libexec/availability.pl"
 
-            - name: Prepare libdispatch
+      - name: Prepare libdispatch
         env:
           B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
           B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
@@ -124,11 +125,12 @@ jobs:
           KDKROOT: /Library/Developer/KDKs/KDK_26.5_25F71.kdk
         run: |
           set -euo pipefail
+
           bash project/scripts/build-firehose.sh
 
           test -f "$B2L_DEPSROOT/usr/local/lib/kernel/libfirehose_kernel.a"
           find "$B2L_DEPSROOT" -name firehose_buffer_private.h -print
-      
+
       - name: Build XNU kernel
         run: |
           set -o pipefail
