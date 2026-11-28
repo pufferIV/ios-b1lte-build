@@ -105,6 +105,23 @@ jobs:
 
           mkdir -p "$B2L_BUILD_ENV/src"
 
+                - name: Prepare libdispatch
+        env:
+          B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
+          B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
+          KDKROOT: /Library/Developer/KDKs/KDK_26.5_25F71.kdk
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$B2L_BUILD_ENV/src"
+
+          # Exporter les headers OS de XNU pour la compilation Firehose
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/os"
+          cp -R project/xnu/libkern/os/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/os/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/os/atomic_private.h"
+
           git clone https://github.com/apple-oss-distributions/libdispatch.git \
             "$B2L_BUILD_ENV/src/libdispatch"
 
