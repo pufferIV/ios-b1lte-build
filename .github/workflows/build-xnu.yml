@@ -120,6 +120,13 @@ jobs:
           cp -R project/xnu/osfmk/kern/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/kern/"
 
+          # Exporter les headers machine
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/machine"
+          cp -R project/xnu/osfmk/machine/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/machine/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/machine/cpu_number.h"
+
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/kern/debug.h"
 
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/os/atomic_private.h"
