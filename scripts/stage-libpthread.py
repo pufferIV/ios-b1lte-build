@@ -17,7 +17,7 @@ import tempfile
 
 PTHREAD_COMMIT='1f4f5265b319111142f1bf3a27d4484ef5a98314'
 PTHREAD_RELEASE='libpthread-539.100.4'
-XNU_COMMIT='ac9718fb1af618d5ce8678d0dc6e8a58f252216f'
+XNU_COMMIT=os.environ.get('B2L_XNU_SHA', 'ac9718fb1af618d5ce8678d0dc6e8a58f252216f')
 UPSTREAM='https://github.com/apple-oss-distributions/libpthread.git'
 FORMAT=1
 

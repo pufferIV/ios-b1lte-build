@@ -12,7 +12,7 @@ import tempfile
 
 COMMIT = '124b970fd5390f1c2cd6f985478616a04f6eeb1f'
 RELEASE = 'hfs-715.120.4'
-XNU_COMMIT = 'ac9718fb1af618d5ce8678d0dc6e8a58f252216f'
+XNU_COMMIT = os.environ.get('B2L_XNU_SHA', 'ac9718fb1af618d5ce8678d0dc6e8a58f252216f')
 UPSTREAM = 'https://github.com/apple-oss-distributions/hfs.git'
 
 

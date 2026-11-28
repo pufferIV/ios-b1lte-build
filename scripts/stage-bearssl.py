@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 COMMIT='7bea48e5e850ab4cafbe68d3765cdaba13a86d6f'
-XNU_COMMIT='ac9718fb1af618d5ce8678d0dc6e8a58f252216f'
+XNU_COMMIT=os.environ.get('B2L_XNU_SHA', 'ac9718fb1af618d5ce8678d0dc6e8a58f252216f')
 UPSTREAM='https://www.bearssl.org/git/BearSSL'
 AES_FILES=('aes_ct','aes_ct_enc','aes_ct_dec','aes_ct_cbcenc','aes_ct_cbcdec')
 HASH_FILES=('hash/md5.c','codec/dec32le.c','codec/enc32le.c')
