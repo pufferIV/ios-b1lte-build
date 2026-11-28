@@ -94,6 +94,41 @@ jobs:
 
           test -x "$B2L_DEPSROOT/usr/local/libexec/availability.pl"
 
+            - name: Prepare libdispatch
+        env:
+          B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
+          B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
+          KDKROOT: /Library/Developer/KDKs/KDK_26.5_25F71.kdk
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$B2L_BUILD_ENV/src"
+
+          git clone https://github.com/apple-oss-distributions/libdispatch.git \
+            "$B2L_BUILD_ENV/src/libdispatch"
+
+          git -C "$B2L_BUILD_ENV/src/libdispatch" checkout --detach \
+            701f4d1a24ae9c6863901bbbb22624b7d1b87321
+
+          cat > "$B2L_BUILD_ENV/env.sh" <<EOF
+          export B2L_DEPSROOT="$B2L_DEPSROOT"
+          export KDKROOT="$KDKROOT"
+          EOF
+
+          test -f "$B2L_BUILD_ENV/src/libdispatch/libdispatch.xcodeproj/project.pbxproj"
+
+      - name: Build Firehose
+        env:
+          B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
+          B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
+          KDKROOT: /Library/Developer/KDKs/KDK_26.5_25F71.kdk
+        run: |
+          set -euo pipefail
+          bash project/scripts/build-firehose.sh
+
+          test -f "$B2L_DEPSROOT/usr/local/lib/kernel/libfirehose_kernel.a"
+          find "$B2L_DEPSROOT" -name firehose_buffer_private.h -print
+      
       - name: Build XNU kernel
         run: |
           set -o pipefail
