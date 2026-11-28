@@ -115,6 +115,13 @@ jobs:
           cp -R project/xnu/bsd/sys/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/sys/"
 
+          # Exporter les headers Mach nécessaires à Firehose
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/kern"
+          cp -R project/xnu/osfmk/kern/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/kern/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/kern/debug.h"
+
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/os/atomic_private.h"
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/sys/cdefs.h"
 
