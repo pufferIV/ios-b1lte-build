@@ -105,10 +105,18 @@ jobs:
 
           mkdir -p "$B2L_BUILD_ENV/src"
 
-          # Exporter les headers OS de XNU pour la compilation Firehose
+                    # Exporter les headers OS de XNU pour Firehose
           mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/os"
           cp -R project/xnu/libkern/os/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/os/"
+
+          # Exporter les headers BSD
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/sys"
+          cp -R project/xnu/bsd/sys/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/sys/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/os/atomic_private.h"
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/sys/cdefs.h"
 
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/os/atomic_private.h"
 
