@@ -39,27 +39,45 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Download and install KDK
+            - name: Download and install KDK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euxo pipefail
+
           mkdir -p "$RUNNER_TEMP/kdk"
           gh release download kdk-26.5-25F71 \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "Kernel_Debug_Kit_26.5_build_25F71.dmg" \
             --dir "$RUNNER_TEMP/kdk"
 
+          DMG="$RUNNER_TEMP/kdk/Kernel_Debug_Kit_26.5_build_25F71.dmg"
           MOUNT="$RUNNER_TEMP/kdk-mount"
           mkdir -p "$MOUNT"
 
-          hdiutil attach \
-            "$RUNNER_TEMP/kdk/Kernel_Debug_Kit_26.5_build_25F71.dmg" \
-            -readonly -nobrowse -mountpoint "$MOUNT"
+          echo "=== DMG downloaded ==="
+          ls -lh "$DMG"
 
-          sudo installer -pkg "$MOUNT/KernelDebugKit.pkg" -target /
+          echo "=== Mounting DMG ==="
+          hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT"
+
+          echo "=== Mounted contents ==="
+          ls -lah "$MOUNT"
+
+          echo "=== Checking package ==="
+          test -f "$MOUNT/KernelDebugKit.pkg"
+
+          echo "=== Installing KDK ==="
+          sudo installer -verboseR -pkg "$MOUNT/KernelDebugKit.pkg" -target /
+
+          echo "=== Verifying installation ==="
+          ls -lah /Library/Developer/KDKs/
+          test -d /Library/Developer/KDKs/KDK_26.5_25F71.kdk
+
+          echo "=== Detaching DMG ==="
           hdiutil detach "$MOUNT"
 
-          test -d /Library/Developer/KDKs/KDK_26.5_25F71.kdk
+          echo "=== KDK INSTALL COMPLETE ==="
 
       - name: Build XNU kernel
         run: |
