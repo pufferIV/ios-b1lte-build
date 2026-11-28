@@ -39,7 +39,7 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-            - name: Download and install KDK
+      - name: Download and install KDK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
