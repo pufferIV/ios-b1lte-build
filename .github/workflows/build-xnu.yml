@@ -154,6 +154,13 @@ jobs:
           cp -R project/xnu/osfmk/vm/. \
             "$B2L_DEPSROOT/usr/local/include/kernel/vm/"
 
+          # Exporter les headers ATM requis par tracepoint_private.h
+          mkdir -p "$B2L_DEPSROOT/usr/local/include/kernel/atm"
+          cp -R project/xnu/osfmk/atm/. \
+            "$B2L_DEPSROOT/usr/local/include/kernel/atm/"
+
+          test -f "$B2L_DEPSROOT/usr/local/include/kernel/atm/atm_internal.h"
+
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/vm/vm_kern.h"
 
           test -f "$B2L_DEPSROOT/usr/local/include/kernel/machine/cpu_number.h"
