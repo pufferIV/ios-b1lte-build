@@ -79,6 +79,21 @@ jobs:
 
           echo "=== KDK INSTALL COMPLETE ==="
 
+      - name: Stage AvailabilityVersions
+        env:
+          B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
+        run: |
+          set -euo pipefail
+
+          SRC="$RUNNER_TEMP/AvailabilityVersions"
+          git clone https://github.com/apple-oss-distributions/AvailabilityVersions.git "$SRC"
+          git -C "$SRC" checkout --detach 149b1777f3e8c2133042d8e188f72e3adf6a7110
+
+          chmod +x "$SRC/availability"
+          bash project/tools/b1l/install-availability.sh "$SRC" "$B2L_DEPSROOT"
+
+          test -x "$B2L_DEPSROOT/usr/local/libexec/availability.pl"
+
       - name: Build XNU kernel
         run: |
           set -o pipefail
