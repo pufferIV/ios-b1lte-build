@@ -95,17 +95,7 @@ jobs:
 
           test -x "$B2L_DEPSROOT/usr/local/libexec/availability.pl"
 
-      - name: Prepare libdispatch
-        env:
-          B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
-          B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
-          KDKROOT: /Library/Developer/KDKs/KDK_26.5_25F71.kdk
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$B2L_BUILD_ENV/src"
-
-                - name: Prepare libdispatch
+            - name: Prepare libdispatch
         env:
           B2L_DEPSROOT: ${{ runner.temp }}/b2l-deps
           B2L_BUILD_ENV: ${{ runner.temp }}/build-env-0063
