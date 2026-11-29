@@ -9,11 +9,11 @@
 set -euo pipefail
 [[ $EUID -eq 0 ]] || { echo "run with sudo" >&2; exit 1; }
 user_home=$(eval echo "~${SUDO_USER:-$USER}")
-port="$user_home/Developer/s10-port"
+port="${S10_PORT:-$user_home/Developer/s10-port}"
 ipsw="$port/ipsw-23G90"
-tools="$port/b1l-tools"
-repo="$port/beyond2lte-ios"
-python="$user_home/Developer/tools/mamba/envs/s10/bin/python3"
+tools="${B2L_TOOLS:-$port/b1l-tools}"
+repo="${B2L_ROOT:-$port/beyond2lte-ios}"
+python="${PY_ENV:-$user_home/Developer/tools/mamba/envs/s10}/bin/python3"
 out="$repo/out/ipsw"
 image="$out/ios26-userdata.hfs.img"
 log="$out/build-ios-root.log"
@@ -31,7 +31,7 @@ exec > >(tee "$log") 2>&1
 
 echo "== 0/7 decrypted IPSW images"
 if [[ ! -f "$ipsw/OS.dmg" || ! -f "$ipsw/SystemOS.dmg" || ! -f "$ipsw/AppOS.dmg" ]]; then
-  src="$user_home/Downloads/iPhone17,2_26.6.2_23G90_Restore.ipsw"
+  src="${IPSW_FILE:-$user_home/Downloads/iPhone17,2_26.6.2_23G90_Restore.ipsw}"
   [[ -f "$src" ]] || { echo "missing $src" >&2; exit 1; }
   mkdir -p "$ipsw"
   unzip -o -q "$src" 094-95611-090.dmg.aea 094-96846-092.dmg.aea 094-96441-094.dmg -d "$ipsw"
@@ -82,6 +82,34 @@ echo "root=$root os=$os systemos=$sysos appos=$appos"
 mdutil -i off "$root" >/dev/null 2>&1 || true   # no Spotlight index written into the iOS root
 [[ -x "$os/sbin/launchd" && -d "$sysos/System/Library/Caches/com.apple.dyld" ]] || {
   echo "unexpected source layout" >&2; exit 1; }
+
+if [[ ! -d "$port/static-work/out-0250" || ! -d "$port/static-work/orig" ]]; then
+  echo "== 2b/7 original cache and PAC translation (static-work)"
+  nc="$tools/static-translate/nc-static"
+  [[ -x "$nc" ]] || { echo "missing $nc" >&2; exit 1; }
+  work="$port/static-work"
+  mkdir -p "$work/orig" "$work/out-0250"
+  cp "$sysos"/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e* "$work/orig/"
+  orig_files=()
+  for f in "$work"/orig/dyld_shared_cache_arm64e*; do
+    [[ "$(head -c 7 "$f")" == dyld_v1 ]] && orig_files+=("$f")
+  done
+  [[ "${orig_files[0]##*/}" == dyld_shared_cache_arm64e ]] || { echo "main cache is not first" >&2; exit 1; }
+  echo "dyld cache files: ${#orig_files[@]}"
+  "$nc" apply "$work/out-0250" "${orig_files[@]}"
+  out_files=()
+  for f in "${orig_files[@]}"; do out_files+=("$work/out-0250/${f##*/}"); done
+  "$nc" nop-call "${out_files[@]}" -- 0x1ae8593f8 0x1b2571fe0
+  "$nc" nop-call "${out_files[@]}" -- 0x1ae85d7f0 0x1b2571ff0
+  unexpected=0
+  for f in "${orig_files[@]}"; do
+    n=$("$nc" compare "$f" "$work/out-0250/${f##*/}" | awk '/unexpected changes/{print $(NF-2)}' || true)
+    unexpected=$((unexpected + ${n:-0}))
+  done
+  echo "unexpected changes over ${#orig_files[@]} cache files: $unexpected (2 expected, the MediaServices NOPs)"
+  [[ "$unexpected" -eq 2 ]] || { echo "translation check failed" >&2; exit 1; }
+  chown -R "${SUDO_USER:-root}" "$work"
+fi
 
 echo "== 3/7 copy OS"
 "$python" -I "$tools/copy-tree.py" "$os" "$root" --report "$out/copy-os.json"

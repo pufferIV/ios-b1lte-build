@@ -7,7 +7,7 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/board.sh"
 b2l_need B2L_SYSTEM_BYTES
 port="${S10_PORT:-$HOME/Developer/s10-port}"
-repo="$port/beyond2lte-ios"
+repo="${B2L_ROOT:-$port/beyond2lte-ios}"
 python="${PY_ENV:-$HOME/Developer/tools/mamba/envs/s10}/bin/python3"
 root_image="$repo/out/ipsw/ios26-userdata.hfs.img"
 out="$repo/out/system"
