@@ -93,7 +93,7 @@ jobs:
           test -s "$TEMPLATE_DIR/build_rule.template"
           mkdir -p "$CONF_DIR"
           for template in "$TEMPLATE_DIR"/*.template; do
-            name="$(basename "$template" .template)"
+            name="$(basename "$template" .template).txt"
             install -m 0644 "$template" "$CONF_DIR/$name"
           done
           test -s "$CONF_DIR/tools_def.txt"
