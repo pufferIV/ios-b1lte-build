@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
-      WORKSPACE: ${{ runner.temp }}/mu-silicium
+      WORKSPACE: /tmp/mu-silicium
       B2L_BOARD: beyond2lte
       BUILD_JOBS: "2"
       CLANGPDB_AARCH64_PREFIX: aarch64-linux-gnu-
