@@ -5,16 +5,17 @@
 #   flash-chunked.sh IMAGE BY-NAME EXPECTED_BLOCK EXPECTED_PARTITION_BYTES
 #   e.g. flash-chunked.sh ios26-userdata.hfs.img userdata /dev/block/sda34 499641200640
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/board.sh"
 image=$1 name=$2 block=$3 partition_bytes=$4
 adb="${ADB:-$HOME/Developer/android/platform-tools/adb}${B2L_SERIAL:+ -s $B2L_SERIAL}"
 chunk=$((512 * 1024 * 1024)); bs=$((4 * 1024 * 1024)); per=$((chunk / bs))
-size=$(stat -f %z "$image")
+size=$(b2l_size "$image")
 (( size % bs == 0 )) || { echo "image is not 4 MiB aligned" >&2; exit 1; }
 (( size <= partition_bytes )) || { echo "image larger than partition" >&2; exit 1; }
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/b1l-flash.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 
 guard() {
-  $adb shell "[ \"\$(id -u)\" = 0 ] && [ \"\$(getprop ro.boot.em.model)\" = SM-G973F ] &&
+  $adb shell "[ \"\$(id -u)\" = 0 ] && [ \"\$(getprop ro.boot.em.model)\" = $B2L_MODEL ] &&
     [ \"\$(readlink -f /dev/block/by-name/$name)\" = $block ] &&
     [ \"\$(blockdev --getsize64 $block)\" = $partition_bytes ] &&
     ! grep -q '^$block ' /proc/mounts && echo GUARD_OK" | grep -q GUARD_OK ||
@@ -27,7 +28,7 @@ for ((i = 0; i < count; i++)); do
   blocks=$per
   (( (i + 1) * chunk > size )) && blocks=$(( (size - i * chunk) / bs ))
   dd if="$image" of="$tmp/c" bs=$bs skip=$((i * per)) count=$blocks 2>/dev/null
-  want=$(shasum -a 256 "$tmp/c" | cut -d' ' -f1)
+  want=$(b2l_sha256 "$tmp/c")
   have=$($adb shell "dd if=$block bs=$bs skip=$((i * per)) count=$blocks 2>/dev/null | sha256sum" | cut -d' ' -f1)
   if [[ "$have" == "$want" ]]; then echo "chunk $((i+1))/$count already written"; continue; fi
   guard

@@ -1,124 +1,39 @@
 #!/bin/bash
-# flash-images.sh — Flashe boot.img, system.img et userdata.img dans les partitions existantes
-# Téléphone cible : Galaxy S10 SM-G973F, série <SERIAL>, en TWRP
-# ⚠️ Écriture réelle sur les partitions. Gardes obligatoires avant chaque écriture.
-
 set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$here/../b1l/board.sh"
+adb="$ADB${B2L_SERIAL:+ -s $B2L_SERIAL}"
+images="${B2L_IMAGES_DIR:-$here/images}"
 
-ADB="${ADB:-$HOME/Developer/android/platform-tools/adb}${B2L_SERIAL:+ -s $B2L_SERIAL}"
-IMAGES_DIR="$HOME/Developer/Port iOS 26 to S10/flash-kit/images"
+b2l_need B2L_SYSTEM_BLK B2L_SYSTEM_BYTES B2L_USERDATA_BLK B2L_USERDATA_BYTES
 
-echo "=== Flash des images iOS (flash-images.sh) ==="
-echo ""
+[ "$($adb get-state </dev/null | tr -d '\r')" = recovery ] || { echo "ERROR: phone is not in TWRP" >&2; exit 1; }
+[ "$($adb shell id -u </dev/null | tr -d '\r')" = 0 ] || { echo "ERROR: no root" >&2; exit 1; }
+model=$($adb shell getprop ro.boot.em.model </dev/null | tr -d '\r')
+[ "$model" = "$B2L_MODEL" ] || { echo "ERROR: model is $model, expected $B2L_MODEL" >&2; exit 1; }
 
-# 1. Vérification préalable du téléphone
-STATE=$($adb get-state 2>/dev/null </dev/null || echo "unknown")
-if [ "$STATE" != "recovery" ]; then
-  echo "ERREUR : téléphone pas en TWRP. État : $STATE"
-  exit 1
-fi
-MODEL=$($adb shell getprop ro.boot.em.model 2>/dev/null </dev/null | tr -d '\r')
-if [ "$MODEL" != "SM-G973F" ]; then
-  echo "ERREUR : modèle inattendu ($MODEL)"
-  exit 1
-fi
-UID=$($adb shell id -u 2>/dev/null </dev/null | tr -d '\r')
-if [ "$UID" != "0" ]; then
-  echo "ERREUR : pas root (uid=$UID)"
-  exit 1
-fi
-echo "Téléphone vérifié : TWRP root, SM-G973F"
-echo ""
-
-# 2. Vérifier que les images existent
 for img in boot.img system.img userdata.img; do
-  if [ ! -f "$IMAGES_DIR/$img" ]; then
-    echo "ERREUR : $IMAGES_DIR/$img introuvable."
-    echo "   Génère l'image avec la chaîne de build, puis place-la ici."
-    exit 1
-  fi
-  echo "Trouvé : $img ($(stat -f %z "$IMAGES_DIR/$img" 2>/dev/null || stat -c %s "$IMAGES_DIR/$img") octets)"
+  [ -f "$images/$img" ] || { echo "ERROR: $images/$img not found" >&2; exit 1; }
+  echo "found $img ($(b2l_size "$images/$img") bytes)"
 done
 
-# 3. Fonction de garde pour une écriture sur une partition
-guard_write() {
-  local name=$1 blk=$2 expected_size=$3
-  local dev actual mounted
-  dev=$($adb shell readlink -f /dev/block/by-name/$name 2>/dev/null </dev/null | tr -d '\r')
-  if [ "$dev" != "$blk" ]; then
-    echo "  GARDE ÉCHEC : $name -> $dev (attendu $blk)"
-    return 1
-  fi
-  actual=$($adb shell blockdev --getsize64 $dev 2>/dev/null </dev/null | tr -d '\r')
-  if [ "$actual" != "$expected_size" ]; then
-    echo "  GARDE ÉCHEC : taille $name = $actual (attendu $expected_size)"
-    return 1
-  fi
-  mounted=$(adb shell "grep -q '^$dev ' /proc/mounts && echo oui || echo non" </dev/null 2>/dev/null | tr -d '\r')
-  if [ "$mounted" = "oui" ]; then
-    echo "  GARDE ÉCHEC : $name est monté"
-    return 1
-  fi
-  return 0
-}
+[ "$(b2l_size "$images/boot.img")" -le "$B2L_BOOT_BYTES" ] || { echo "ERROR: boot.img is larger than BOOT" >&2; exit 1; }
+[ "$(b2l_size "$images/system.img")" -le "$B2L_SYSTEM_BYTES" ] || { echo "ERROR: system.img is larger than SYSTEM" >&2; exit 1; }
+[ "$(b2l_size "$images/userdata.img")" -le "$B2L_USERDATA_BYTES" ] || { echo "ERROR: userdata.img is larger than USERDATA" >&2; exit 1; }
 
-# 4. Flash d'une image avec readback SHA-256
-flash_one() {
-  local name=$1 blk=$2 expected_size=$3 img=$4
-  echo "=== Flash de $name ($blk) ==="
-  if ! guard_write "$name" "$blk" "$expected_size"; then
-    echo "  ABANDON : garde échouée pour $name"
-    return 1
-  fi
+echo "This erases Android userdata and replaces SYSTEM and BOOT on $B2L_MODEL."
+if [ "${B2L_ASSUME_YES:-0}" != 1 ]; then
+  read -r -p "Type the model ($B2L_MODEL) to continue: " answer
+  [ "$answer" = "$B2L_MODEL" ] || { echo "aborted" >&2; exit 1; }
+fi
 
-  # Hash hôte
-  HOST_HASH=$(shasum -a 256 "$img" | cut -d' ' -f1)
-  echo "  Hash hôte : $HOST_HASH"
+echo "=== system ($B2L_SYSTEM_BLK) ==="
+bash "$here/../b1l/flash-chunked.sh" "$images/system.img" system "$B2L_SYSTEM_BLK" "$B2L_SYSTEM_BYTES"
 
-  # Push vers /tmp sur le téléphone
-  $adb push "$img" /tmp/b1l-flash.img </dev/null
-  PUSH_HASH=$($adb shell sha256sum /tmp/b1l-flash.img </dev/null | cut -d' ' -f1)
-  echo "  Hash après push : $PUSH_HASH"
-  if [ "$PUSH_HASH" != "$HOST_HASH" ]; then
-    echo "  ERREUR : hash différent après push"
-    $adb shell rm -f /tmp/b1l-flash.img </dev/null
-    return 1
-  fi
+echo "=== userdata ($B2L_USERDATA_BLK) ==="
+bash "$here/../b1l/flash-chunked.sh" "$images/userdata.img" userdata "$B2L_USERDATA_BLK" "$B2L_USERDATA_BYTES"
 
-  # Écriture dd
-  echo "  Écriture dd vers $blk..."
-  $adb shell "dd if=/tmp/b1l-flash.img of=$blk bs=4096 conv=fsync && sync && rm -f /tmp/b1l-flash.img" </dev/null
+echo "=== boot ($B2L_BOOT_BLK) ==="
+bash "$here/../b1l/flash-boot.sh" "$images/boot.img" "$(b2l_sha256 "$images/boot.img")"
 
-  # Readback + comparaison
-  echo "  Readback et vérification SHA-256..."
-  READBACK_HASH=$($adb shell "echo 3 > /proc/sys/vm/drop_caches; dd if=$blk bs=4096 count=$((expected_size/4096)) 2>/dev/null | sha256sum" </dev/null | cut -d' ' -f1)
-  echo "  Hash relu : $READBACK_HASH"
-  if [ "$READBACK_HASH" = "$HOST_HASH" ]; then
-    echo "  OK : $name écrit et vérifié (BOOT/SYSTEM/USERDATA-OK)"
-  else
-    echo "  ERREUR CRITIQUE : readback échoué pour $name !"
-    return 1
-  fi
-  echo ""
-}
-
-# 5. Flash boot (sda14, 57 671 680 octets)
-flash_one "boot" "sda14" 57671680 "$IMAGES_DIR/boot.img"
-
-# 6. Flash system (sda25, 7 340 032 000 octets) — grosse image, utiliser chunks si > 5 Gio
-# Ici on tente dd direct ; si le téléphone stalle, utiliser flash-chunked.sh à la place.
-flash_one "system" "sda25" 7340032000 "$IMAGES_DIR/system.img"
-
-# 7. Flash userdata (sda34, 499 641 200 640 octets) — TRÈS grosse image
-# Utiliser flash-chunked.sh depuis b1l-tools/ pour les gros volumes.
-echo "=== Flash de userdata (sda34) ==="
-echo "ATTENTION : userdata fait ~465 Gio. Utilise b1l-tools/flash-chunked.sh pour une écriture par chunks vérifiés."
-echo "Exemple :"
-echo "  b1l-tools/flash-chunked.sh $IMAGES_DIR/userdata.img userdata /dev/block/sda34 499641200640"
-echo ""
-echo "Si tu veux quand même tenter un dd direct (déconseillé pour une si grosse image) :"
-echo "  flash_one userdata sda34 499641200640 $IMAGES_DIR/userdata.img"
-
-echo ""
-echo "=== Flash terminé ==="
-echo "Redémarre le téléphone avec : adb reboot"
+echo "Done. Reboot with: $adb reboot"

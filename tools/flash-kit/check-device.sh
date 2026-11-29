@@ -1,65 +1,37 @@
 #!/bin/bash
-# check-device.sh — Vérifie l'état du téléphone avant toute opération de flash
-# Téléphone cible : Galaxy S10 SM-G973F, série <SERIAL>, en TWRP
-
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/../b1l/board.sh"
+adb="$ADB${B2L_SERIAL:+ -s $B2L_SERIAL}"
 
-ADB="${ADB:-$HOME/Developer/android/platform-tools/adb}${B2L_SERIAL:+ -s $B2L_SERIAL}"
-EXPECTED_MODEL="SM-G973F"
+echo "=== Device check for $B2L_BOARD ($B2L_MODEL) ==="
 
-echo "=== Vérification du téléphone (check-device.sh) ==="
-echo ""
+state=$($adb get-state 2>/dev/null </dev/null | tr -d '\r' || echo unknown)
+echo "adb state: $state"
+[ "$state" = recovery ] || { echo "ERROR: boot the phone into TWRP first" >&2; exit 1; }
 
-# 1. État TWRP
-STATE=$($adb get-state 2>/dev/null </dev/null || echo "unknown")
-echo "-> État adb : $STATE"
-if [ "$STATE" != "recovery" ]; then
-  echo "ERREUR : le téléphone n'est pas en TWRP/recovery. État actuel : $STATE"
-  echo "   -> Redémarre en recovery (Vol- + Power, puis Vol+ + Power)"
-  exit 1
-fi
-echo "   OK : téléphone en TWRP"
+root_uid=$($adb shell id -u </dev/null | tr -d '\r')
+echo "uid: $root_uid"
+[ "$root_uid" = 0 ] || { echo "ERROR: no root in recovery" >&2; exit 1; }
 
-# 2. Root
-UID=$($adb shell id -u 2>/dev/null </dev/null | tr -d '\r' || echo "?")
-echo "-> UID sur le téléphone : $UID"
-if [ "$UID" != "0" ]; then
-  echo "ERREUR : le téléphone n'est pas root (uid=$UID)"
-  exit 1
-fi
-echo "   OK : root (uid=0)"
+model=$($adb shell getprop ro.boot.em.model </dev/null | tr -d '\r')
+echo "ro.boot.em.model: $model"
+[ "$model" = "$B2L_MODEL" ] || { echo "ERROR: expected $B2L_MODEL" >&2; exit 1; }
 
-# 3. Modèle (ro.boot.em.model est le seul fiable sur ROM custom)
-MODEL=$($adb shell getprop ro.boot.em.model 2>/dev/null </dev/null | tr -d '\r' || echo "?")
-echo "-> ro.boot.em.model : $MODEL"
-if [ "$MODEL" != "$EXPECTED_MODEL" ]; then
-  echo "ERREUR : modèle inattendu ($MODEL != $EXPECTED_MODEL). ro.product.device est falsifiable sur ROM custom."
-  exit 1
-fi
-echo "   OK : modèle $EXPECTED_MODEL confirmé"
+b2l_need B2L_SYSTEM_BLK B2L_SYSTEM_BYTES B2L_USERDATA_BLK B2L_USERDATA_BYTES
 
-# 4. Partitions cibles et leurs blocs
-echo ""
-echo "=== Partitions cibles ==="
-for entry in "boot:sda14:57671680" "system:sda25:7340032000" "userdata:sda34:499641200640"; do
-  name="${entry%%:*}"
-  rest="${entry#*:}"
-  blk="${rest%%:*}"
-  size="${rest##*:}"
-  dev=$($adb shell readlink -f /dev/block/by-name/$name 2>/dev/null </dev/null | tr -d '\r' || echo "?")
-  actual=$($adb shell blockdev --getsize64 $dev 2>/dev/null </dev/null | tr -d '\r' || echo "?")
-  mounted=$(adb shell "grep -q '^$dev ' /proc/mounts && echo MONTÉ || echo libre" </dev/null 2>/dev/null | tr -d '\r')
-  echo "  $name -> $dev (attendu $blk) | taille: $actual (attendu $size) | $mounted"
-  if [ "$dev" != "$blk" ]; then
-    echo "   ERREUR : $name ne pointe pas vers $blk"
-    exit 1
-  fi
-  if [ "$actual" != "$size" ]; then
-    echo "   ERREUR : taille de $name incorrecte ($actual != $size)"
-    exit 1
-  fi
-done
+check() {
+  local name=$1 blk=$2 size=$3 dev actual mounted
+  dev=$($adb shell readlink -f /dev/block/by-name/$name </dev/null | tr -d '\r')
+  actual=$($adb shell blockdev --getsize64 "$dev" </dev/null | tr -d '\r')
+  mounted=$($adb shell "grep -q '^$dev ' /proc/mounts && echo mounted || echo free" </dev/null | tr -d '\r')
+  echo "$name -> $dev (expected $blk) size $actual (expected $size) $mounted"
+  [ "$dev" = "$blk" ] || { echo "ERROR: $name points to $dev" >&2; exit 1; }
+  [ "$actual" = "$size" ] || { echo "ERROR: $name has size $actual" >&2; exit 1; }
+  [ "$mounted" = free ] || { echo "ERROR: $name is mounted" >&2; exit 1; }
+}
 
-echo ""
-echo "=== TOUTES LES VÉRIFICATIONS SONT OK ==="
-echo "Le téléphone est prêt pour une opération de flash (avec backup d'abord)."
+check boot "$B2L_BOOT_BLK" "$B2L_BOOT_BYTES"
+check system "$B2L_SYSTEM_BLK" "$B2L_SYSTEM_BYTES"
+check userdata "$B2L_USERDATA_BLK" "$B2L_USERDATA_BYTES"
+
+echo "ALL CHECKS PASSED"

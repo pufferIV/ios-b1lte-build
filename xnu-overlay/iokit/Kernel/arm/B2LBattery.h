@@ -17,6 +17,9 @@
  */
 #ifndef B2L_BATTERY_H
 #define B2L_BATTERY_H
+#ifndef B2L_DESIGN_CAPACITY_MAH
+#define B2L_DESIGN_CAPACITY_MAH 4100
+#endif
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
@@ -219,7 +222,7 @@ public:
         num("AppleRawCurrentCapacity", w.raw);
         num("AppleRawMaxCapacity", w.full);
         num("NominalChargeCapacity", w.full);
-        num("DesignCapacity", 3400);                       /* battery,battery_full_capacity in the phone's DTB */
+        num("DesignCapacity", B2L_DESIGN_CAPACITY_MAH);
         OSDictionary *adapter = OSDictionary::withCapacity(2);
         OSNumber *family = OSNumber::withNumber(w.external ? 0xe0004007ull : 0ull, 32);  /* USBUnknown, Disconnected */
         if (adapter && family) {
