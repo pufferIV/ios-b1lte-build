@@ -114,6 +114,14 @@ jobs:
       - name: Build the iOS root image (USERDATA)
         run: sudo -E bash project/tools/b1l/build-ios-root.sh
 
+      - name: Restore runner ownership of generated output
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -d project/out ]; then
+            sudo chown -R "$(id -un):$(id -gn)" project/out
+          fi
+
       - name: Build the SYSTEM image
         run: bash project/tools/b1l/build-system-image.sh
 
