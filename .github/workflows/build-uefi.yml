@@ -1,0 +1,136 @@
+name: Build B2L UEFI firmware
+
+on:
+  push:
+    branches: [s10plus-port]
+    paths:
+      - ".github/workflows/build-uefi.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-uefi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      WORKSPACE: ${{ runner.temp }}/mu-silicium
+      B2L_BOARD: beyond2lte
+      BUILD_JOBS: "2"
+      CLANGPDB_AARCH64_PREFIX: aarch64-linux-gnu-
+      PYTHON_COMMAND: python3
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          ref: s10plus-port
+          path: project
+
+      - name: Install UEFI build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git git-core nasm uuid-dev lld clang llvm \
+            gcc-aarch64-linux-gnu python3 python3-pip python3-venv \
+            python3-git gettext locales gnupg ca-certificates curl mono-devel
+          python3 -m pip install --break-system-packages -r \
+            https://raw.githubusercontent.com/Project-Silicium/Mu-Silicium/2147dec93fc293ec85b1814a828816130d6f93b7/pip-requirements.txt
+          mkdir -p "$RUNNER_TEMP/llvm-bin"
+          for tool in clang llvm-lib llvm-rc lld-link; do
+            path="$(command -v "$tool" || true)"
+            if [ -z "$path" ]; then
+              for candidate in "$tool"-18 "$tool"-17 "$tool"-16 "$tool"-15 "$tool"-14; do
+                path="$(command -v "$candidate" || true)"
+                [ -n "$path" ] && break
+              done
+            fi
+            test -n "$path" || { echo "Missing LLVM tool: $tool" >&2; exit 1; }
+            ln -sf "$path" "$RUNNER_TEMP/llvm-bin/$tool"
+          done
+          echo "$RUNNER_TEMP/llvm-bin" >> "$GITHUB_PATH"
+          echo "CLANG_BIN=$RUNNER_TEMP/llvm-bin" >> "$GITHUB_ENV"
+          clang --version
+          llvm-rc --version || true
+          lld-link --version
+
+      - name: Restore pinned Mu-Silicium workspace
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/Project-Silicium/Mu-Silicium.git "$WORKSPACE"
+          git -C "$WORKSPACE" checkout --detach 2147dec93fc293ec85b1814a828816130d6f93b7
+          git -C "$WORKSPACE" submodule sync --recursive
+          git -C "$WORKSPACE" submodule update --init --recursive
+          test -d "$WORKSPACE/Mu_Basecore/BaseTools"
+          test -d "$WORKSPACE/Silicium-ACPI"
+
+      - name: Apply pinned Beyond2LTE board overlay
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/orhunnx/beyond2lte-uefi.git "$RUNNER_TEMP/beyond2lte-uefi"
+          git -C "$RUNNER_TEMP/beyond2lte-uefi" checkout --detach f122c7024c5eeef2c8c78dfd08c62708c9ef823d
+          test -d "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/Platforms/Samsung/beyond2ltePkg"
+          cp -a "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/." "$WORKSPACE/"
+          test -f "$WORKSPACE/Resources/DTBs/beyond2lte.dtb"
+          test -f "$WORKSPACE/Platforms/Samsung/beyond2ltePkg/beyond2lte.dsc"
+          test -f "$WORKSPACE/Silicon/Samsung/SamsungPkg/Drivers/UfsDxe/UfsDxe.inf"
+          grep -q 'TimerLib' "$WORKSPACE/Silicon/Samsung/SamsungPkg/Drivers/UfsDxe/UfsDxe.inf"
+
+      - name: Build native EDK II BaseTools
+        run: |
+          set -euxo pipefail
+          make -C "$WORKSPACE/Mu_Basecore/BaseTools" -j2
+          test -x "$WORKSPACE/Mu_Basecore/BaseTools/Source/C/bin/GenFw"
+
+      - name: Build XnuLoader and 4 MiB UEFI firmware
+        run: |
+          set -euxo pipefail
+          export WORKSPACE CLANG_BIN B2L_BOARD BUILD_JOBS PYTHON_COMMAND CLANGPDB_AARCH64_PREFIX
+          bash project/scripts/build-boot-firmware.sh
+          LOADER="$WORKSPACE/Build/B2LXnu/RELEASE_CLANGPDB/AARCH64/XnuLoader.efi"
+          test -s "$LOADER"
+          test "$(head -c 2 "$LOADER")" = "MZ"
+          mapfile -t FDS < <(find "$WORKSPACE/Build/beyond2ltePkg/RELEASE_CLANGPDB" -type f -name '*.fd' -size 4096k)
+          test "${#FDS[@]}" -eq 1
+          mkdir -p project/out/uefi
+          cp "$LOADER" project/out/uefi/XnuLoader.efi
+          cp "${FDS[0]}" project/out/uefi/beyond2lte-uefi.fd
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "project/scripts")
+          import importlib.util
+          spec = importlib.util.spec_from_file_location("package_boot", "project/scripts/package-boot.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          out = Path("project/out/uefi")
+          fd = out / "beyond2lte-uefi.fd"
+          loader = out / "XnuLoader.efi"
+          firmware = fd.read_bytes()
+          binary = loader.read_bytes()
+          assert len(firmware) == 4 * 1024 * 1024, len(firmware)
+          assert binary[:2] == b"MZ"
+          assert mod.firmware_contains_loader(firmware, binary), "XnuLoader is not present in the compressed firmware volume"
+          manifest = {
+              "device": "Samsung Galaxy S10+ SM-G975F (beyond2lte)",
+              "status": "UEFI firmware built; not device-boot-verified",
+              "firmware_bytes": len(firmware),
+              "loader_bytes": len(binary),
+              "firmware_sha256": hashlib.sha256(firmware).hexdigest(),
+              "loader_sha256": hashlib.sha256(binary).hexdigest(),
+              "embedded_loader_verified": True,
+              "boot_partition_write_performed": False
+          }
+          (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\\n")
+          print(json.dumps(manifest, indent=2))
+          PY
+
+      - name: Upload UEFI firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-uefi-firmware
+          path: project/out/uefi/
+          if-no-files-found: error
+          retention-days: 7
