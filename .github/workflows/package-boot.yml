@@ -1,0 +1,151 @@
+name: Package beyond2lte first-boot image
+
+on:
+  push:
+    branches: [s10plus-port]
+    paths:
+      - ".github/workflows/package-boot.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      XNU_BUILD_SHA: b635f6ced3462756ae0c89f3990ddd00ec4cf4fb
+      MU_SHA: 2147dec93fc293ec85b1814a828816130d6f93b7
+      BOARD_REPO_SHA: f122c7024c5eeef2c8c78dfd08c62708c9ef823d
+      B2L_BOARD: beyond2lte
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          ref: s10plus-port
+          path: project
+
+      - name: Install packaging dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y git clang llvm python3 python3-pip python3-venv
+          clang --version
+          llvm-objcopy --version
+
+      - name: Wait for the matching XNU build and download its artifact
+        id: xnu
+        run: |
+          set -euo pipefail
+          RUN_ID=""
+          for attempt in $(seq 1 360); do
+            RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-xnu.yml/runs?branch=s10plus-port&per_page=20")"
+            MATCH="$(jq -c --arg sha "$XNU_BUILD_SHA" '[.workflow_runs[] | select(.head_sha == $sha)] | first // empty' <<< "$RUNS")"
+            if [[ -n "$MATCH" ]]; then
+              RUN_ID="$(jq -r '.id' <<< "$MATCH")"
+              STATUS="$(jq -r '.status' <<< "$MATCH")"
+              CONCLUSION="$(jq -r '.conclusion // empty' <<< "$MATCH")"
+              echo "XNU run $RUN_ID: $STATUS / $CONCLUSION"
+              if [[ "$STATUS" == completed ]]; then
+                [[ "$CONCLUSION" == success ]] || {
+                  echo "Matching XNU build did not succeed" >&2
+                  exit 1
+                }
+                break
+              fi
+            else
+              echo "Waiting for XNU workflow run for $XNU_BUILD_SHA ($attempt/360)"
+            fi
+            sleep 60
+          done
+          [[ -n "$RUN_ID" ]] || { echo "Timed out waiting for XNU workflow" >&2; exit 1; }
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .conclusion)" == success ]]
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/xnu"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name b2l-xnu-build --dir "$RUNNER_TEMP/xnu"
+          KERNEL="$(find "$RUNNER_TEMP/xnu" -type f -name mach.development.b2l -print -quit)"
+          test -n "$KERNEL"
+          test -s "$KERNEL"
+          echo "kernel=$KERNEL" >> "$GITHUB_OUTPUT"
+          file "$KERNEL"
+
+      - name: Download the latest successful UEFI artifact
+        id: uefi
+        run: |
+          set -euo pipefail
+          RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-uefi.yml/runs?branch=s10plus-port&status=success&per_page=20")"
+          MATCH="$(jq -c '[.workflow_runs[] | select(.conclusion == "success")] | first // empty' <<< "$RUNS")"
+          [[ -n "$MATCH" ]] || { echo "No successful UEFI build found" >&2; exit 1; }
+          RUN_ID="$(jq -r '.id' <<< "$MATCH")"
+          HEAD_SHA="$(jq -r '.head_sha' <<< "$MATCH")"
+          echo "Using UEFI run $RUN_ID ($HEAD_SHA)"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/uefi"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name b2l-uefi-firmware --dir "$RUNNER_TEMP/uefi"
+          test -s "$RUNNER_TEMP/uefi/beyond2lte-uefi.fd"
+          test -s "$RUNNER_TEMP/uefi/XnuLoader.efi"
+          test -s "$RUNNER_TEMP/uefi/manifest.json"
+
+      - name: Restore pinned Mu-Silicium sources and board assets
+        run: |
+          set -euxo pipefail
+          WORKSPACE="$RUNNER_TEMP/mu-silicium"
+          git clone https://github.com/Project-Silicium/Mu-Silicium.git "$WORKSPACE"
+          git -C "$WORKSPACE" checkout --detach "$MU_SHA"
+          git -C "$WORKSPACE" submodule sync --recursive
+          git -C "$WORKSPACE" submodule update --init --recursive
+          git clone https://github.com/orhunnx/beyond2lte-uefi.git "$RUNNER_TEMP/beyond2lte-uefi"
+          git -C "$RUNNER_TEMP/beyond2lte-uefi" checkout --detach "$BOARD_REPO_SHA"
+          cp -a "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/." "$WORKSPACE/"
+          test -s "$WORKSPACE/BootShim/BootShim.S"
+          test -s "$WORKSPACE/Resources/DTBs/beyond2lte.dtb"
+          test -s "$WORKSPACE/Resources/Scripts/mkbootimg.py"
+
+      - name: Package and independently verify Android BOOT image
+        env:
+          KERNEL: ${{ steps.xnu.outputs.kernel }}
+          XNU_RUN_ID: ${{ steps.xnu.outputs.run_id }}
+          UEFI_RUN_ID: ${{ steps.uefi.outputs.run_id }}
+          UEFI_HEAD_SHA: ${{ steps.uefi.outputs.head_sha }}
+        run: |
+          set -euxo pipefail
+          mkdir -p project/out/first-boot
+          python3 project/scripts/package-boot.py \
+            --mu "$RUNNER_TEMP/mu-silicium" \
+            --firmware "$RUNNER_TEMP/uefi/beyond2lte-uefi.fd" \
+            --kernel "$KERNEL" \
+            --loader "$RUNNER_TEMP/uefi/XnuLoader.efi" \
+            --output-dir project/out/first-boot \
+            --max-image-bytes 67108864
+          python3 project/scripts/package-boot.py --verify project/out/first-boot/boot.img
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("project/out/first-boot/manifest.json")
+          data = json.loads(p.read_text())
+          data["xnu_build_run_id"] = int("${XNU_RUN_ID}")
+          data["xnu_build_head_sha"] = "${XNU_BUILD_SHA}"
+          data["uefi_build_run_id"] = int("${UEFI_RUN_ID}")
+          data["uefi_build_head_sha"] = "${UEFI_HEAD_SHA}"
+          p.write_text(json.dumps(data, indent=2) + "\\n")
+          print(json.dumps(data, indent=2))
+          PY
+          test "$(stat -c %s project/out/first-boot/boot.img)" -le 67108864
+          sha256sum project/out/first-boot/boot.img
+          tar -tf project/out/first-boot/beyond2lte-xnu-boot.tar
+
+      - name: Upload offline first-boot package
+        uses: actions/upload-artifact@v4
+        with:
+          name: beyond2lte-first-boot
+          path: |
+            project/out/first-boot/boot.img
+            project/out/first-boot/manifest.json
+            project/out/first-boot/beyond2lte-xnu-boot.tar
+          if-no-files-found: error
+          retention-days: 7
