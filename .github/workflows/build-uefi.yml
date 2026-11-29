@@ -83,6 +83,25 @@ jobs:
           make -C "$WORKSPACE/Mu_Basecore/BaseTools" -j2
           test -x "$WORKSPACE/Mu_Basecore/BaseTools/Source/C/bin/GenFw"
 
+      - name: Initialize EDK II workspace configuration
+        run: |
+          set -euxo pipefail
+          TEMPLATE_DIR="$WORKSPACE/Mu_Basecore/BaseTools/Conf"
+          CONF_DIR="$WORKSPACE/Conf"
+          test -s "$TEMPLATE_DIR/tools_def.template"
+          test -s "$TEMPLATE_DIR/target.template"
+          test -s "$TEMPLATE_DIR/build_rule.template"
+          mkdir -p "$CONF_DIR"
+          for template in "$TEMPLATE_DIR"/*.template; do
+            name="$(basename "$template" .template)"
+            install -m 0644 "$template" "$CONF_DIR/$name"
+          done
+          test -s "$CONF_DIR/tools_def.txt"
+          test -s "$CONF_DIR/target.txt"
+          test -s "$CONF_DIR/build_rule.txt"
+          echo "EDK II workspace configuration initialized:"
+          ls -l "$CONF_DIR"
+
       - name: Build XnuLoader and 4 MiB UEFI firmware
         run: |
           set -euxo pipefail
