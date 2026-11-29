@@ -16,7 +16,6 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
         with:
-          ref: beyond2lte-port
           path: project
 
       - name: Checkout modified XNU
@@ -32,6 +31,9 @@ jobs:
           echo "XNU: $ACTUAL"
           test "$ACTUAL" = "$EXPECTED"
           test -f project/xnu/pexpert/pexpert/arm64/B2L.h
+
+      - name: Apply late board patches and register overlay sources
+        run: bash project/scripts/apply-late-patches.sh project/xnu
 
       - name: Select Xcode 26.5
         run: |
