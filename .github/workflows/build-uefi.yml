@@ -72,6 +72,13 @@ jobs:
           git -C "$RUNNER_TEMP/beyond2lte-uefi" checkout --detach f122c7024c5eeef2c8c78dfd08c62708c9ef823d
           test -d "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/Platforms/Samsung/beyond2ltePkg"
           cp -a "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/." "$WORKSPACE/"
+          # The board repository keeps Samsung S5E9820 ACPI sources in a
+          # separate overlay; Mu-Silicium's Silicium-ACPI submodule is only
+          # an empty mount point in the pinned workspace.
+          mkdir -p "$WORKSPACE/Silicium-ACPI"
+          test -d "$RUNNER_TEMP/beyond2lte-uefi/silicium-acpi-overlay/SoCs/Samsung/S5E9820"
+          cp -a "$RUNNER_TEMP/beyond2lte-uefi/silicium-acpi-overlay/." "$WORKSPACE/Silicium-ACPI/"
+          test -f "$WORKSPACE/Silicium-ACPI/SoCs/Samsung/S5E9820/DSDT_minimal.dsl"
           test -f "$WORKSPACE/Resources/DTBs/beyond2lte.dtb"
           test -f "$WORKSPACE/Platforms/Samsung/beyond2ltePkg/beyond2lte.dsc"
           test -f "$WORKSPACE/Silicon/Samsung/SamsungPkg/Drivers/UfsDxe/UfsDxe.inf"
