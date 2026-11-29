@@ -8,12 +8,14 @@
 #   3. flash-delta.sh reuses the phone's hashes from step 1 (DEV_HASHES) instead of reading the partition again, writes
 #      and reads back every changed run, and saves the new image's block hashes for the next time (SAVE_HOST_HASHES).
 set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/board.sh"
 V=$1
 T=${S10_PORT:-$HOME/Developer/s10-port}/b1l-tools
 A="${ADB:-$HOME/Developer/android/platform-tools/adb}${B2L_SERIAL:+ -s $B2L_SERIAL}"
 L=${B2L_ROOT:-$HOME/Developer/s10-port/beyond2lte-ios}/out/live
 O=${GL_BUILD:-$HOME/Developer/s10-port/build-gl}/$V
-DEV=/dev/block/sda25; BYTES=7340032000
+b2l_need B2L_SYSTEM_BLK B2L_SYSTEM_BYTES
+DEV=$B2L_SYSTEM_BLK; BYTES=$B2L_SYSTEM_BYTES
 [ -d "$O" ]
 [ "$($A get-state </dev/null)" = recovery ]
 cd "$L"

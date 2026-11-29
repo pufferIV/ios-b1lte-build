@@ -1,5 +1,7 @@
 # Partition map — Galaxy S10 SM-G973F (beyond1lte)
 
+The S10+ (SM-G975F) values come from `tools/b1l/probe-device.sh`; see `docs/s10plus.md`.
+
 Data measured from TWRP root (`docs/device-facts.md`).
 
 ## Partitions that can be written to (with this kit)

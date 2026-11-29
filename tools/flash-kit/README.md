@@ -1,10 +1,10 @@
-# Flash kit — Backup and flashing of iOS images on Galaxy S10 (SM-G973F)
+# Flash kit — Backup and flashing of iOS images (Galaxy S10 SM-G973F or S10+ SM-G975F)
 
 ## Contents
 
 | File | Role |
 |---------|------|
-| `check-device.sh` | Checks that the phone is in TWRP, rooted, model SM-G973F, and lists the target partitions |
+| `check-device.sh` | Checks that the phone is in TWRP, rooted, the right model for `B2L_BOARD`, and the target partitions |
 | `backup-partitions.sh` | Backs up the important partitions before any change |
 | `flash-images.sh` | Flashes boot.img, system.img and userdata.img into the existing partitions |
 | `images/` | Folder where the 3 images (boot.img, system.img, userdata.img) go |
@@ -19,9 +19,9 @@
 
 ## ⚠️ Safety rules (non-negotiable)
 
-1. **Only write** BOOT (`sda14`), SYSTEM (`sda25`) and USERDATA (`sda34`).
+1. **Only write** BOOT, SYSTEM and USERDATA, with the blocks given by `tools/b1l/board.sh` (S10+: see `docs/s10plus.md`).
 2. **NEVER write**: `bota*`, `efs`, `sec_efs`, `cpefs`, `radio`, `keystorage`, `keydata`, `keyrefuge`, `param`, `up_param`, `uh`, `uhcfg`, `steady`, `persistent`, `misc`, `recovery`, `dtb`, `dtbo`, `vbmeta`, the GPT.
-3. **Before each write**: check TWRP, root, `ro.boot.em.model = SM-G973F`, by-name path, exact size, partition not mounted, SHA-256 hash, read-back after writing.
+3. **Before each write**: check TWRP, root, `ro.boot.em.model` equal to the board model, by-name path, exact size, partition not mounted, SHA-256 hash, read-back after writing.
 4. **Backup mandatory** before any flash: use `backup-partitions.sh`.
 5. This kit does **not repartition** the phone. Repartitioning a Samsung S10 is done with Odin + a PIT file; it is a separate operation and very risky.
 

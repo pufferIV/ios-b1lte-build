@@ -11,6 +11,8 @@ Apple's open-source XNU kernel running on a Galaxy S10 and booting the **unmodif
 
 ---
 
+Galaxy S10+ (SM-G975F): see [docs/s10plus.md](docs/s10plus.md).
+
 ## Hardware Architecture
 
 | Component | Galaxy S10 hardware | Port driver & subsystem |
