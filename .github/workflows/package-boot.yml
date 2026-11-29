@@ -132,7 +132,7 @@ jobs:
           data["xnu_build_head_sha"] = "${XNU_BUILD_SHA}"
           data["uefi_build_run_id"] = int("${UEFI_RUN_ID}")
           data["uefi_build_head_sha"] = "${UEFI_HEAD_SHA}"
-          p.write_text(json.dumps(data, indent=2) + "\\n")
+          p.write_text(json.dumps(data, indent=2) + "\n")
           print(json.dumps(data, indent=2))
           PY
           test "$(stat -c %s project/out/first-boot/boot.img)" -le 67108864
