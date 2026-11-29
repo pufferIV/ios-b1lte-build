@@ -9,6 +9,7 @@ com.apple.wkms.fcs-response with HPKE base mode, suite DHKEM(P-256, HKDF-SHA256)
   aea-key.py HEADER.bin   -> prints base64:<key> for `aea decrypt -key-value`
 """
 import base64, hashlib, hmac, json, struct, sys, urllib.parse, urllib.request
+import time
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -66,13 +67,41 @@ def hpke_open(private_key, enc, ciphertext, info=b'', aad=b''):
     return AESGCM(key).decrypt(nonce, ciphertext, aad)
 
 
+def download_key(url):
+    # Apple's WKMS endpoint can be slow or briefly time out after its redirect.
+    # Retry the original URL so urllib follows the redirect again on each attempt.
+    request = urllib.request.Request(
+        url, headers={'User-Agent': 'b1l-ipsw-key-recovery/1.0'})
+    delays = (5, 10, 20, 40, 60)
+    for attempt in range(len(delays) + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                pem = response.read()
+            if not pem:
+                raise RuntimeError('Apple WKMS returned an empty private-key response')
+            return pem
+        except Exception as exc:
+            if attempt == len(delays):
+                raise RuntimeError(
+                    f'Apple WKMS key download failed after {attempt + 1} attempts: {exc}'
+                ) from exc
+            delay = delays[attempt]
+            print(
+                f'WKMS download attempt {attempt + 1} failed ({exc}); '
+                f'retrying in {delay}s',
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(delay)
+
+
 def main():
     fields = auth_data(open(sys.argv[1], 'rb').read())
     url = fields['com.apple.wkms.fcs-key-url'].decode()
     host = urllib.parse.urlparse(url).hostname
     if host != 'wkms-public.apple.com':
         sys.exit(f'refusing key URL outside wkms-public.apple.com: {host}')
-    pem = urllib.request.urlopen(url, timeout=60).read()
+    pem = download_key(url)
     private_key = serialization.load_pem_private_key(pem, password=None)
     response = json.loads(fields['com.apple.wkms.fcs-response'])
     key = hpke_open(private_key, base64.b64decode(response['enc-request']),
