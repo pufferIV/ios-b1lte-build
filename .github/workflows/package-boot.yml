@@ -128,10 +128,11 @@ jobs:
           from pathlib import Path
           p = Path("project/out/first-boot/manifest.json")
           data = json.loads(p.read_text())
-          data["xnu_build_run_id"] = int("${XNU_RUN_ID}")
-          data["xnu_build_head_sha"] = "${XNU_BUILD_SHA}"
-          data["uefi_build_run_id"] = int("${UEFI_RUN_ID}")
-          data["uefi_build_head_sha"] = "${UEFI_HEAD_SHA}"
+          import os
+          data["xnu_build_run_id"] = int(os.environ["XNU_RUN_ID"])
+          data["xnu_build_head_sha"] = os.environ["XNU_BUILD_SHA"]
+          data["uefi_build_run_id"] = int(os.environ["UEFI_RUN_ID"])
+          data["uefi_build_head_sha"] = os.environ["UEFI_HEAD_SHA"]
           p.write_text(json.dumps(data, indent=2) + "\n")
           print(json.dumps(data, indent=2))
           PY
