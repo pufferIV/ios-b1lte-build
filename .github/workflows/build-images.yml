@@ -1,0 +1,145 @@
+name: Build SYSTEM and USERDATA images
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipsw_build:
+        description: IPSW build id for iPhone17,2
+        type: string
+        default: 23G90
+      ipsw_url:
+        description: Optional direct IPSW URL, replaces the ipsw.me lookup
+        type: string
+        default: ""
+      extras_release:
+        description: Optional release tag holding extras.tar (b2l-wifi firmware, GPU libraries)
+        type: string
+        default: ""
+      publish:
+        description: Publish the compressed images to a release
+        type: boolean
+        default: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  images:
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    env:
+      B2L_BOARD: beyond2lte
+      S10_PORT: ${{ github.workspace }}/work
+      B2L_ROOT: ${{ github.workspace }}/project
+      B2L_TOOLS: ${{ github.workspace }}/project/tools/b1l
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Install tools
+        run: |
+          set -euxo pipefail
+          brew install zstd
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography
+          echo "PY_ENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
+          mkdir -p "$S10_PORT"
+
+      - name: Build nc-static
+        run: |
+          set -euxo pipefail
+          clang -O2 -I project/common/cache -I project/xnu-overlay/bsd/kern \
+            project/tools/b1l/static-translate/nc-static.c \
+            project/common/cache/b2l_cache_core.c \
+            project/common/cache/CacheSha.c \
+            -o project/tools/b1l/static-translate/nc-static
+          project/tools/b1l/static-translate/nc-static 2>&1 | head -2 || true
+
+      - name: Check runner and free disk space
+        run: |
+          set -euo pipefail
+          sw_vers
+          command -v aea hdiutil fsck_hfs jq zstd
+          free_gib() { df -g /System/Volumes/Data | awk 'NR==2{print $4}'; }
+          echo "free: $(free_gib) GiB"
+          if [ "$(free_gib)" -lt 110 ]; then
+            selected="$(xcode-select -p | sed 's|/Contents/Developer||')"
+            for app in /Applications/Xcode*.app; do
+              [ "$app" = "$selected" ] || sudo rm -rf "$app"
+            done
+            sudo rm -rf /Library/Developer/CoreSimulator "$HOME/Library/Developer/CoreSimulator"
+            echo "free after cleanup: $(free_gib) GiB"
+          fi
+          [ "$(free_gib)" -ge 90 ] || { echo "not enough free disk space for the 32 GiB root image" >&2; exit 1; }
+
+      - name: Download the IPSW
+        env:
+          IPSW_BUILD: ${{ inputs.ipsw_build }}
+          IPSW_URL_INPUT: ${{ inputs.ipsw_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$S10_PORT/downloads"
+          ipsw="$S10_PORT/downloads/iPhone17,2_${IPSW_BUILD}_Restore.ipsw"
+          url="$IPSW_URL_INPUT"
+          sha1=""
+          if [ -z "$url" ]; then
+            json="$(curl -fsSL --retry 5 "https://api.ipsw.me/v4/device/iPhone17,2?type=ipsw")"
+            entry="$(jq -c --arg b "$IPSW_BUILD" '[.firmwares[] | select(.buildid == $b)] | first // empty' <<< "$json")"
+            if [ -z "$entry" ]; then
+              echo "build $IPSW_BUILD is not listed by ipsw.me; newest entries:" >&2
+              jq -r '.firmwares[:8][] | "\(.version) \(.buildid)"' <<< "$json" >&2
+              exit 1
+            fi
+            url="$(jq -r .url <<< "$entry")"
+            sha1="$(jq -r .sha1sum <<< "$entry")"
+            echo "ipsw $(jq -r .version <<< "$entry") build $IPSW_BUILD, $(jq -r .filesize <<< "$entry") bytes"
+          fi
+          curl -fL --retry 8 --retry-delay 15 --retry-all-errors -C - -o "$ipsw" "$url"
+          ls -l "$ipsw"
+          if [ -n "$sha1" ]; then
+            echo "$sha1  $ipsw" | shasum -a 1 -c -
+          fi
+          for entry in 094-95611-090.dmg.aea 094-96846-092.dmg.aea 094-96441-094.dmg; do
+            unzip -l "$ipsw" | grep -q " $entry\$" || { echo "$entry is not in this IPSW: the root build scripts expect build 23G90" >&2; exit 1; }
+          done
+          echo "IPSW_FILE=$ipsw" >> "$GITHUB_ENV"
+
+      - name: Build the iOS root image (USERDATA)
+        run: sudo -E bash project/tools/b1l/build-ios-root.sh
+
+      - name: Build the SYSTEM image
+        run: bash project/tools/b1l/build-system-image.sh
+
+      - name: Add extras to SYSTEM
+        if: inputs.extras_release != ''
+        env:
+          EXTRAS_RELEASE: ${{ inputs.extras_release }}
+        run: bash project/tools/b1l/ci-system-extras.sh "$EXTRAS_RELEASE"
+
+      - name: Verify, compress and publish
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          IPSW_BUILD: ${{ inputs.ipsw_build }}
+        run: bash project/tools/b1l/ci-package-images.sh
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-images-logs
+          path: |
+            project/out/ipsw/*.log
+            project/out/ipsw/*.json
+            project/out/ipsw/*.sha256
+            project/out/system/*.json
+            project/out/system/*.sha256
+            project/out/dist/MANIFEST.txt
+          if-no-files-found: ignore
+          retention-days: 14

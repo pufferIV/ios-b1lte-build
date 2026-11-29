@@ -13,10 +13,31 @@ if [[ "${B2L_ENABLE_TOUCH:-0}" == 1 ]]; then touch_options+=(--enable-touch); fi
 "${PYTHON_COMMAND:-python3}" "$repo_root/scripts/prepare-boot-firmware.py" \
   --mu "$WORKSPACE" --loader "$loader" \
   --loader-guid 92742D9E-1A4F-42F8-9DC9-53895297B2F4 ${touch_options[@]+"${touch_options[@]}"}
-export PACKAGES_PATH="$WORKSPACE/Platforms/Samsung:$WORKSPACE/Common/Mu:$WORKSPACE/Common/Mu_OEM_Sample:$WORKSPACE/Silicon/Samsung:$WORKSPACE/Silicon/Silicium${PACKAGES_PATH:+:$PACKAGES_PATH}"
-# DSC build-time ACPI declarations remain external. Their firmware-volume
-# inclusion is disabled by the XNU profile; XNU uses an Apple device tree.
-export PACKAGES_PATH="$PACKAGES_PATH:$WORKSPACE/Silicium-ACPI:$WORKSPACE/Silicium-ACPI/Platforms/Samsung:$WORKSPACE/Silicium-ACPI/SoCs/Samsung"
+# Keep PACKAGES_PATH limited to directories that actually exist. The
+# pinned Mu-Silicium ACPI submodule is an empty mount point; the board workflow
+# stages the S5E9820 source overlay under Silicium-ACPI/SoCs/Samsung.
+package_roots=(
+  "$WORKSPACE/Platforms/Samsung"
+  "$WORKSPACE/Common/Mu"
+  "$WORKSPACE/Common/Mu_OEM_Sample"
+  "$WORKSPACE/Silicon/Samsung"
+  "$WORKSPACE/Silicon/Silicium"
+  "$WORKSPACE/Silicium-ACPI"
+  "$WORKSPACE/Silicium-ACPI/SoCs/Samsung"
+)
+valid_package_roots=()
+for package_root in "${package_roots[@]}"; do
+  [[ -d "$package_root" ]] && valid_package_roots+=("$package_root")
+done
+if [[ -n "${PACKAGES_PATH:-}" ]]; then
+  IFS=: read -r -a inherited_package_roots <<< "$PACKAGES_PATH"
+  for package_root in "${inherited_package_roots[@]}"; do
+    [[ -d "$package_root" ]] && valid_package_roots+=("$package_root")
+  done
+fi
+(("${#valid_package_roots[@]}" > 0)) || { echo "No valid EDK II package roots found" >&2; exit 1; }
+export PACKAGES_PATH="$(IFS=:; echo "${valid_package_roots[*]}")"
+printf 'EDK II PACKAGES_PATH entries:\n%s\n' "${valid_package_roots[@]}"
 export DSC_PATH="${board}Pkg/${board}.dsc"
 exec "$repo_root/scripts/build-efi.sh" \
   -D FD_BASE=0xC9000000 -D FD_SIZE=0x400000 -D FD_BLOCKS=0x400 \
