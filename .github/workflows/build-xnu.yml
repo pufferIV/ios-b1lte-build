@@ -39,6 +39,12 @@ jobs:
       - name: Apply late board patches and register overlay sources
         run: bash project/scripts/apply-late-patches.sh project/xnu
 
+      - name: Use the touch driver from the overlay
+        run: |
+          set -euo pipefail
+          cp project/xnu-overlay/iokit/Kernel/arm/B2LInput.cpp project/xnu/iokit/Kernel/arm/B2LInput.cpp
+          grep -q scanBus project/xnu/iokit/Kernel/arm/B2LInput.cpp
+
       - name: Select Xcode 26.5
         run: |
           sudo xcode-select --switch \
