@@ -2,7 +2,7 @@ name: Package beyond2lte first-boot image
 
 on:
   push:
-    branches: [s10plus-port]
+    branches: [beyond2lte-port]
     paths:
       - ".github/workflows/package-boot.yml"
   workflow_dispatch:
@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      XNU_BUILD_SHA: b635f6ced3462756ae0c89f3990ddd00ec4cf4fb
+      XNU_BUILD_SHA: 0c6b7d9b8f6189ddd3f23a9349ca494053280da5
       MU_SHA: 2147dec93fc293ec85b1814a828816130d6f93b7
       BOARD_REPO_SHA: f122c7024c5eeef2c8c78dfd08c62708c9ef823d
       B2L_BOARD: beyond2lte
@@ -26,7 +26,7 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
         with:
-          ref: s10plus-port
+          ref: beyond2lte-port
           path: project
 
       - name: Install packaging dependencies
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           RUN_ID=""
           for attempt in $(seq 1 360); do
-            RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-xnu.yml/runs?branch=s10plus-port&per_page=20")"
+            RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-xnu.yml/runs?branch=beyond2lte-port&per_page=20")"
             MATCH="$(jq -c --arg sha "$XNU_BUILD_SHA" '[.workflow_runs[] | select(.head_sha == $sha)] | first // empty' <<< "$RUNS")"
             if [[ -n "$MATCH" ]]; then
               RUN_ID="$(jq -r '.id' <<< "$MATCH")"
@@ -77,7 +77,7 @@ jobs:
         id: uefi
         run: |
           set -euo pipefail
-          RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-uefi.yml/runs?branch=s10plus-port&status=success&per_page=20")"
+          RUNS="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-uefi.yml/runs?branch=beyond2lte-port&status=success&per_page=20")"
           MATCH="$(jq -c '[.workflow_runs[] | select(.conclusion == "success")] | first // empty' <<< "$RUNS")"
           [[ -n "$MATCH" ]] || { echo "No successful UEFI build found" >&2; exit 1; }
           RUN_ID="$(jq -r '.id' <<< "$MATCH")"
