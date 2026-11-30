@@ -26,7 +26,7 @@ class B2LInput : public IOService {
     volatile uint8_t *gpio,*i2c;
     bool stable[4],candidate[4],touch;
     unsigned debounce[4],failures,keyLogs,transferLogs,timeoutUS;
-    unsigned initAttempts,recoveries,slave;
+    unsigned initAttempts,recoveries,slave,scanUsi,scanTried,scanAcks,scanFirst;
     bool initPending;
     uint64_t nextInitUS;
     uint64_t pollCount,eventCount,updateCount,bulkCount,transferFailures;
@@ -121,6 +121,7 @@ void B2LInput::scanBus(){
         resetController();
         if(message(&b,1,true,true)){if(ackCount<8)acked[ackCount]=a;++ackCount;}
     }
+    scanUsi=usi;scanTried=tried;scanAcks=ackCount;scanFirst=acked[0];
     slave=0x48;transferLogs=savedLogs;timeoutUS=savedTimeout;
     transferTimeUS=savedTime;maxTransferUS=savedMax;transferFailures=savedFailures;
     quiesce();
@@ -156,8 +157,8 @@ void B2LInput::initializeTouch(){
         timeoutUS=20000;
         initPending=!touch && initAttempts<4 && r(0x60) && r(0x64);
         nextInitUS=uptimeUS()+1000000;
-        b2l_diag_record("B2L TOUCH INIT: stage=%s ready=%d boot=0x%x integrity=0x%x id=%02x%02x%02x%02x%02x attempt=%u retry_pending=%d\n",
-            stage,touch,boot,integrity,device[0],device[1],device[2],device[3],device[4],initAttempts,initPending);
+        b2l_diag_record("B2L TOUCH INIT: stage=%s ready=%d boot=0x%x integrity=0x%x id=%02x%02x%02x%02x%02x attempt=%u retry_pending=%d scan_usi=0x%x scan_tried=%u scan_acks=%u scan_first=0x%x\n",
+            stage,touch,boot,integrity,device[0],device[1],device[2],device[3],device[4],initAttempts,initPending,scanUsi,scanTried,scanAcks,scanFirst);
         quiesce();
 }
 bool B2LInput::start(IOService *provider){
