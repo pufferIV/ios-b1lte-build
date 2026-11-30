@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      XNU_BUILD_SHA: a909963f2de6982112d8c422a85128eb8f36cb3d
+      XNU_BUILD_SHA: 81f3611a879046b6cc9a347dc6875ccb2b24bddd
       MU_SHA: 2147dec93fc293ec85b1814a828816130d6f93b7
       BOARD_REPO_SHA: f122c7024c5eeef2c8c78dfd08c62708c9ef823d
       B2L_BOARD: beyond2lte
