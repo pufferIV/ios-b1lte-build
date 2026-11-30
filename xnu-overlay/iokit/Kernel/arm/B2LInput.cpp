@@ -26,7 +26,7 @@ class B2LInput : public IOService {
     volatile uint8_t *gpio,*i2c;
     bool stable[4],candidate[4],touch;
     unsigned debounce[4],failures,keyLogs,transferLogs,timeoutUS;
-    unsigned initAttempts,recoveries;
+    unsigned initAttempts,recoveries,slave;
     bool initPending;
     uint64_t nextInitUS;
     uint64_t pollCount,eventCount,updateCount,bulkCount,transferFailures;
@@ -38,6 +38,7 @@ class B2LInput : public IOService {
     B2L_SEC_TS_POINTER pointer;
     static void poll(OSObject*,IOTimerEventSource*);
     void initializeTouch();
+    void scanBus();
     uint32_t r(unsigned off){uint32_t v=*(volatile uint32_t*)(i2c+off);__asm__ volatile("dmb oshld":::"memory");return v;}
     void w(unsigned off,uint32_t v){*(volatile uint32_t*)(i2c+off)=v;__asm__ volatile("dsb oshst":::"memory");}
     void quiesce(){w(0x20,0);w(0x24,r(0x24));w(0x44,r(0x44)&~(1u<<31));w(0,r(0)&~0xc0u);}
@@ -64,7 +65,7 @@ class B2LInput : public IOService {
         w(4,3u|(level<<4)|(level<<16));
         w(0,(r(0)&~0xc0u)|8u|(read?0x40u:0x80u));
         w(0x40,r(0x40)|(1u<<31));
-        w(0x74,(r(0x74)&~0xff0fffffu)|(0x48u<<10));
+        w(0x74,(r(0x74)&~0xff0fffffu)|((uint32_t)slave<<10));
         w(0x24,r(0x24));w(0x20,0x80);
         w(0x44,(r(0x44)&~0x8003ffffu)|0x80000000u|(stop?(1u<<17):0)|(read?0x10000u:0)|n);
         unsigned at=0;
@@ -105,6 +106,27 @@ public:
     void free() APPLE_KEXT_OVERRIDE;
 };
 OSDefineMetaClassAndStructors(B2LInput,IOService);
+void B2LInput::scanBus(){
+    uint32_t usi=0xffffffffu;
+    IOMemoryDescriptor *ud=IOMemoryDescriptor::withPhysicalAddress(0x10421000,4096,kIODirectionInOut);
+    IOMemoryMap *um=ud?ud->map(kIOMapInhibitCache):NULL;
+    if(um){usi=*(volatile uint32_t*)((volatile uint8_t*)um->getVirtualAddress()+0x1c);}
+    OSSafeReleaseNULL(um);OSSafeReleaseNULL(ud);
+    const unsigned savedLogs=transferLogs,savedTimeout=timeoutUS;
+    const uint64_t savedTime=transferTimeUS,savedMax=maxTransferUS,savedFailures=transferFailures;
+    unsigned acked[8]={0},ackCount=0,tried=0;
+    transferLogs=1000;timeoutUS=3000;
+    for(unsigned a=8;a<0x78;++a){
+        slave=a;uint8_t b=0;++tried;
+        resetController();
+        if(message(&b,1,true,true)){if(ackCount<8)acked[ackCount]=a;++ackCount;}
+    }
+    slave=0x48;transferLogs=savedLogs;timeoutUS=savedTimeout;
+    transferTimeUS=savedTime;maxTransferUS=savedMax;transferFailures=savedFailures;
+    quiesce();
+    b2l_diag_record("B2L TOUCH SCAN: usi=0x%x tried=%u acks=%u first=0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x,0x%x ctrl=0x%x fs1=0x%x fs2=0x%x\n",
+        usi,tried,ackCount,acked[0],acked[1],acked[2],acked[3],acked[4],acked[5],acked[6],acked[7],r(0),r(0x60),r(0x64));
+}
 void B2LInput::initializeTouch(){
         ++initAttempts;
         timeoutUS=100000;
@@ -162,6 +184,8 @@ bool B2LInput::start(IOService *provider){
             r(0x60),r(0x64),r(0x68),r(0x6c),r(0),handoff[16],handoff[17],handoff[18],handoff[19]);
         /* A preempted early probe must not disable touch for the entire
          * boot. Retry on this driver's workloop, at most four attempts total. */
+        slave=0x48;
+        scanBus();
         initializeTouch();
     }
     loop=IOWorkLoop::workLoop();if(!loop)return false;
