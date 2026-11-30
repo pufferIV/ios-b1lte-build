@@ -112,6 +112,7 @@ jobs:
       - name: Build XnuLoader and 4 MiB UEFI firmware
         run: |
           set -euxo pipefail
+          export B2L_ENABLE_TOUCH=1
           export WORKSPACE CLANG_BIN B2L_BOARD BUILD_JOBS PYTHON_COMMAND CLANGPDB_AARCH64_PREFIX
           bash project/scripts/build-boot-firmware.sh
           LOADER="$WORKSPACE/Build/B2LXnu/RELEASE_CLANGPDB/AARCH64/XnuLoader.efi"
