@@ -44,14 +44,14 @@ class B2LInput : public IOService {
     void resetController(){w(0,r(0)|(1u<<31));w(0,r(0)&~(1u<<31));w(0,8);w(8,0x00ffffff);w(0x40,r(0x40)|(1u<<31));}
     void transferFailure(bool read,unsigned n,unsigned at,unsigned budgetUS,uint64_t elapsedUS){
         if(transferLogs++<12)b2l_diag_record("B2L TOUCH: cmd=0x%x read=%d bytes=%u done=%u timeout_us=%u elapsed_us=%llu ctrl=0x%x int=0x%x err=0x%x trans=0x%x fifo=0x%x addr=0x%x fs1=0x%x fs2=0x%x\n",
-            lastCommand,read,n,at,budgetUS,elapsedUS,r(0),r(0x24),r(0x2c),r(0x50),r(0x30),r(0x70),r(0x60),r(0x64));
+            lastCommand,read,n,at,budgetUS,elapsedUS,r(0),r(0x24),r(0x2c),r(0x50),r(0x30),r(0x74),r(0x60),r(0x64));
     }
     void noteTransfer(uint64_t begin){
         uint64_t elapsed=uptimeUS()-begin;
         transferTimeUS+=elapsed;
         if(elapsed>maxTransferUS)maxTransferUS=elapsed;
     }
-    bool message(uint8_t *buf,unsigned n,bool read){
+    bool message(uint8_t *buf,unsigned n,bool read,bool stop=true){
         if(!buf||!n||n>256)return false;
         /* A loop count is not a time limit: MMIO, interrupts and scheduling
          * also consume time. Preserve the probe budget and give a 31-record
@@ -64,9 +64,9 @@ class B2LInput : public IOService {
         w(4,3u|(level<<4)|(level<<16));
         w(0,(r(0)&~0xc0u)|8u|(read?0x40u:0x80u));
         w(0x40,r(0x40)|(1u<<31));
-        w(0x70,(r(0x70)&~0xff0fffffu)|(0x48u<<10));
+        w(0x74,(r(0x74)&~0xff0fffffu)|(0x48u<<10));
         w(0x24,r(0x24));w(0x20,0x80);
-        w(0x44,(r(0x44)&~0x8003ffffu)|0x80020000u|(read?0x10000u:0)|n);
+        w(0x44,(r(0x44)&~0x8003ffffu)|0x80000000u|(stop?(1u<<17):0)|(read?0x10000u:0)|n);
         unsigned at=0;
         while(uptimeUS()-begin<budgetUS){
             unsigned before=at;
@@ -97,8 +97,8 @@ class B2LInput : public IOService {
         transferFailure(read,n,at,budgetUS,uptimeUS()-begin);
         resetController();quiesce();return false;
     }
-    bool writeCommand(uint8_t *data,unsigned n){lastCommand=data[0];resetController();return message(data,n,false);}
-    bool command(uint8_t cmd,uint8_t *data,unsigned n){lastCommand=cmd;resetController();return message(&cmd,1,false)&&message(data,n,true);}
+    bool writeCommand(uint8_t *data,unsigned n){lastCommand=data[0];resetController();return message(data,n,false,true);}
+    bool command(uint8_t cmd,uint8_t *data,unsigned n){lastCommand=cmd;resetController();return message(&cmd,1,false,false)&&message(data,n,true,true);}
 public:
     bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
     void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
