@@ -39,6 +39,7 @@ class B2LInput : public IOService {
     static void poll(OSObject*,IOTimerEventSource*);
     void initializeTouch();
     void scanBus();
+    void dumpPins();
     uint32_t r(unsigned off){uint32_t v=*(volatile uint32_t*)(i2c+off);__asm__ volatile("dmb oshld":::"memory");return v;}
     void w(unsigned off,uint32_t v){*(volatile uint32_t*)(i2c+off)=v;__asm__ volatile("dsb oshst":::"memory");}
     void quiesce(){w(0x20,0);w(0x24,r(0x24));w(0x44,r(0x44)&~(1u<<31));w(0,r(0)&~0xc0u);}
@@ -106,6 +107,17 @@ public:
     void free() APPLE_KEXT_OVERRIDE;
 };
 OSDefineMetaClassAndStructors(B2LInput,IOService);
+void B2LInput::dumpPins(){
+    IOMemoryDescriptor *pd=IOMemoryDescriptor::withPhysicalAddress(0x10430000,4096,kIODirectionInOut);
+    IOMemoryMap *pm=pd?pd->map(kIOMapInhibitCache):NULL;
+    if(pm){
+        volatile uint32_t *q=(volatile uint32_t*)pm->getVirtualAddress();
+        for(unsigned i=0;i<32;i+=8){
+            b2l_diag_record("B2L TOUCH PINS: off=0x%x %08x %08x %08x %08x %08x %08x %08x %08x\n",i*4,q[i],q[i+1],q[i+2],q[i+3],q[i+4],q[i+5],q[i+6],q[i+7]);
+        }
+    }
+    OSSafeReleaseNULL(pm);OSSafeReleaseNULL(pd);
+}
 void B2LInput::scanBus(){
     uint32_t usi=0xffffffffu;
     IOMemoryDescriptor *ud=IOMemoryDescriptor::withPhysicalAddress(0x10421000,4096,kIODirectionInOut);
@@ -159,6 +171,7 @@ void B2LInput::initializeTouch(){
         nextInitUS=uptimeUS()+1000000;
         b2l_diag_record("B2L TOUCH INIT: stage=%s ready=%d boot=0x%x integrity=0x%x id=%02x%02x%02x%02x%02x attempt=%u retry_pending=%d scan_usi=0x%x scan_tried=%u scan_acks=%u scan_first=0x%x\n",
             stage,touch,boot,integrity,device[0],device[1],device[2],device[3],device[4],initAttempts,initPending,scanUsi,scanTried,scanAcks,scanFirst);
+        dumpPins();
         quiesce();
 }
 bool B2LInput::start(IOService *provider){
