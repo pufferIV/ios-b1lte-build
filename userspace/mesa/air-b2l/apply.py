@@ -3942,11 +3942,17 @@ print('air-b2l: Mesa shader cache in a single file (B1L-0290)')
 p = sys.argv[1] + '/air_metal.c'
 u = open(p).read()
 if 'B1L-0308' not in u:
-    a = """         if (boffset % device->ubo_offset_align == 0 && !device->ubo_base) {
+    a = """         if (boffset % device->ubo_offset_align == 0) {
             cb.buffer = b->res;
-         } else {"""
+         } else {
+            size_t want = r->size && r->size <= left ? r->size : left;
+
+            cb.user_buffer = (const char *)b->map + boffset;
+            cb.buffer_offset = 0;
+            cb.buffer_size = (unsigned)want;
+         }"""
     b = """         if (boffset % device->ubo_offset_align == 0) {
-            /* B2L (B1L-0308): by address; user_buffer is the mapping panfrost pushes words from */
+            /* B2L (B1L-0308): GPU resource binding; retain its CPU mapping for Panfrost's push path */
             size_t want = r->size && r->size <= left ? r->size : left;
             if (r->b2l_read_end && r->b2l_read_end < want)
                want = r->b2l_read_end;
@@ -3954,7 +3960,13 @@ if 'B1L-0308' not in u:
             cb.user_buffer = b->map;
             cb.buffer_size = (unsigned)want;
             b2l_ubo_stat(0, 0, true);
-         } else {"""
+         } else {
+            size_t want = r->size && r->size <= left ? r->size : left;
+
+            cb.user_buffer = (const char *)b->map + boffset;
+            cb.buffer_offset = 0;
+            cb.buffer_size = (unsigned)want;
+         }"""
     if u.count(a) != 1:
         sys.exit('air-b2l: the constant buffer binding is not as expected (B1L-0308)')
     u = u.replace(a, b)
