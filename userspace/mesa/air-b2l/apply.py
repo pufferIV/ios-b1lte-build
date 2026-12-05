@@ -31,7 +31,7 @@ s = s.replace(a, b)
 a = """         if (boffset % device->ubo_offset_align == 0) {
             cb.buffer = b->res;
          } else {"""
-b = """         if (boffset % device->ubo_offset_align == 0 && !device->ubo_base) {
+b = """         if (false) {
             cb.buffer = b->res;
          } else {"""
 if s.count(a) != 1:
