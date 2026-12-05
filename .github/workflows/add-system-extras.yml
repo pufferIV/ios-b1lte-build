@@ -1,0 +1,60 @@
+name: Add extras to an existing SYSTEM image
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_release:
+        description: Release tag holding system.img.zst parts
+        type: string
+        default: images-beyond2lte-47514719576
+      extras_release:
+        description: Release tags holding extras.tar, separated by spaces
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  extras:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      B2L_BOARD: beyond2lte
+      B2L_ROOT: ${{ github.workspace }}/project
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Install zstd
+        run: brew install zstd
+
+      - name: Download and rebuild the SYSTEM image
+        env:
+          BASE: ${{ inputs.base_release }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl project/out/system
+          gh release download "$BASE" --repo "$GITHUB_REPOSITORY" --pattern 'system.img.zst.part-*' --pattern SHA256SUMS-raw.txt --dir dl
+          cat dl/system.img.zst.part-* | zstd -d -q -o project/out/system/b1l-system.img
+          ls -l project/out/system
+
+      - name: Add extras to SYSTEM
+        env:
+          EXTRAS: ${{ inputs.extras_release }}
+        run: bash project/tools/b1l/ci-system-extras.sh "$EXTRAS"
+
+      - name: Compress and publish
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zstd -T0 -3 -q -o dist/system.img.zst project/out/system/b1l-system.img
+          shasum -a 256 project/out/system/b1l-system.img | sed 's|project/out/system/b1l-system.img|system.img|' > dist/SHA256SUMS-raw.txt
+          ls -l dist
+          tag="system-extras-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "SYSTEM with extras, run $GITHUB_RUN_ID" --notes "system.img.zst: unzstd then flash to the SYSTEM partition"
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber dist/*
