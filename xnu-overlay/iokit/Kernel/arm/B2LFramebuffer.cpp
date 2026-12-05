@@ -459,7 +459,7 @@ AppleCLCD::swap(const uint8_t *rec)
 		}
 		ready[i] = b2l_surface_copy(ids[i]);
 		if (ready[i] != NULL && !HakiosMaliDrawn(ready[i], 100)) {
-			b2l_diag_record("B2L FB: swap %u deferred; Mali surface %u layer %u is not ready\\n",
+			b2l_diag_record("B2L FB: swap %u deferred; Mali surface %u layer %u is not ready\n",
 			    get32(rec, 0x98), ids[i], i);
 			for (uint32_t j = 0; j < B2L_FB_LAYERS; j++) {
 				OSSafeReleaseNULL(ready[j]);
