@@ -31,19 +31,15 @@ s = s.replace(a, b)
 a = """         if (boffset % device->ubo_offset_align == 0) {
             cb.buffer = b->res;
          } else {"""
-b = """         if (false) {
-            cb.buffer = b->res;
-         } else {"""
 if s.count(a) != 1:
     sys.exit('air-b2l: the constant buffer binding is not as expected')
-s = s.replace(a, b)
+# B1L-0062 is superseded by B1L-0308: keep the aligned resource binding here.
+# B1L-0308 adds the CPU mapping alongside the GPU resource so Panfrost can push UBO words.
 a = """         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
-b = """         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
 if s.count(a) != 1:
     sys.exit('air-b2l: set_constant_buffer is not as expected')
-s = s.replace(a, b)
 open(p, 'w').write(s)
-print('air-b2l: constant buffers uploaded by the driver on panfrost, first bindings logged')
+print('air-b2l: Metal constant-buffer resource binding retained for B1L-0308')
 
 # B1L-0063: panfrost pushes UBO words into a shader's uniforms (FAU) only for UBO 0 (GLES's default block) and the sysval
 # UBO; every other constant buffer is read with LOAD.ubo -- a path the GLES window server never took on this phone, and
