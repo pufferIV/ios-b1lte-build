@@ -11,6 +11,6 @@ while IFS= read -r f; do
 	[ -n "$f" ] || continue
 	d="$OUT/files$(dirname "$f")"
 	mkdir -p "$d"
-	$ADB pull "$f" "$d/" >/dev/null 2>&1
+	$ADB pull "$f" "$d/" >/dev/null 2>&1 </dev/null
 done < "$OUT/candidates.txt"
 (cd "$OUT" && find files -type f -exec ls -l {} \; | awk '{print $5, $NF}')
