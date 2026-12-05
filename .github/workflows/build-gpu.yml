@@ -1,0 +1,146 @@
+name: Build GPU libraries (Mesa, GL, Metal)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish extras.tar to a release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  gpu:
+    runs-on: macos-26-intel
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      GPU_HOME: ${{ github.workspace }}/gpuhome
+      HAKIOS_COMMIT: 63fc2b4633bac3af8e57dadab9f5a8d4cb940438
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Select Xcode 26.5
+        run: |
+          set -euxo pipefail
+          sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos -f clang
+
+      - name: Install build tools
+        run: |
+          set -euxo pipefail
+          brew install meson ninja bison flex pkgconf
+          python3 --version
+          meson --version
+          "$(brew --prefix bison)/bin/bison" --version | head -1
+
+      - name: Fetch the HakiOS reference tree
+        run: |
+          set -euxo pipefail
+          root="$GPU_HOME/Developer/s10-port"
+          mkdir -p "$root/ref-scion" "$root/build-mesa" "$root/build-gl" "$root/build-metal"
+          git clone https://github.com/Scion-Project/hackios-xnu-kernel.git "$root/ref-scion/hackios-xnu-kernel"
+          git -C "$root/ref-scion/hackios-xnu-kernel" checkout --detach "$HAKIOS_COMMIT"
+          ls "$root/ref-scion/hackios-xnu-kernel/tools/mesa"
+
+      - name: Build Mesa (libOSMesa, libhakiosair)
+        run: |
+          set -euo pipefail
+          export HOME="$GPU_HOME"
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          bash project/scripts/build-mesa.sh
+
+      - name: Build the OpenGL bridge set (b2l-gl-v9)
+        run: |
+          set -euo pipefail
+          export HOME="$GPU_HOME"
+          V=b2l-gl-v9 bash project/scripts/build-gl.sh
+
+      - name: Build the OpenGL ES app library (b2l-gl-v14)
+        run: |
+          set -euo pipefail
+          export HOME="$GPU_HOME"
+          V=b2l-gl-v14 bash project/scripts/build-gl-app.sh
+
+      - name: Build the Metal plug-in set (b2l-metal-v5)
+        run: |
+          set -euo pipefail
+          export HOME="$GPU_HOME"
+          V=b2l-metal-v5 BUNDLE=B2LMetalV3 bash project/scripts/build-metal.sh
+
+      - name: Build the Scion Metal driver set (b2l-metal-v168)
+        run: |
+          set -euo pipefail
+          export HOME="$GPU_HOME"
+          V=b2l-metal-v168 bash project/scripts/build-metal-scion.sh
+
+      - name: Check the files the kernel publishes
+        run: |
+          set -euo pipefail
+          root="$GPU_HOME/Developer/s10-port"
+          missing=0
+          for f in \
+            build-gl/b2l-gl-v9/libOSMesa.8.dylib \
+            build-gl/b2l-gl-v9/libb2l-gl.dylib \
+            build-gl/b2l-gl-v14/libb2l-gl-app.dylib \
+            build-metal/b2l-metal-v5/B2LMetalV3 \
+            build-metal/b2l-metal-v5/Info.plist \
+            build-metal/b2l-metal-v5/libOSMesa.8.dylib \
+            build-metal/b2l-metal-v168/B2LMetalv168 \
+            build-metal/b2l-metal-v168/B2LMetalv168-Info.plist; do
+            if [ -s "$root/$f" ]; then ls -l "$root/$f"; else echo "missing $f" >&2; missing=1; fi
+          done
+          [ "$missing" -eq 0 ]
+
+      - name: Package extras.tar
+        run: |
+          set -euo pipefail
+          root="$GPU_HOME/Developer/s10-port"
+          out="$RUNNER_TEMP/pack"
+          rm -rf "$out"
+          mkdir -p "$out/extras"
+          for d in b2l-gl-v9 b2l-gl-v14; do
+            mkdir -p "$out/extras/$d"
+            cp "$root/build-gl/$d"/* "$out/extras/$d/"
+          done
+          for d in b2l-metal-v5 b2l-metal-v168; do
+            mkdir -p "$out/extras/$d"
+            cp "$root/build-metal/$d"/* "$out/extras/$d/"
+          done
+          tar -C "$out" -cf "$out/extras.tar" extras
+          ls -lR "$out/extras"
+          shasum -a 256 "$out/extras.tar"
+          echo "EXTRAS_TAR=$out/extras.tar" >> "$GITHUB_ENV"
+
+      - name: Publish release
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          tag="gpu-extras-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "GPU libraries, run $GITHUB_RUN_ID" \
+            --notes "Mesa 25.0.7 with HakiOS patches, EAGL bridge and Metal drivers for the S10 port. Use as extras_release in the images workflow."
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "$EXTRAS_TAR"
+          echo "published $tag"
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-gpu-logs
+          path: |
+            gpuhome/Developer/s10-port/build-mesa/meson-setup.log
+            gpuhome/Developer/s10-port/build-mesa/ninja.log
+            gpuhome/Developer/s10-port/build-mesa/build-*/meson-logs/meson-log.txt
+          if-no-files-found: ignore
+          retention-days: 14

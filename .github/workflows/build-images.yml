@@ -12,7 +12,7 @@ on:
         type: string
         default: ""
       extras_release:
-        description: Optional release tag holding extras.tar (b2l-wifi firmware, GPU libraries)
+        description: Optional release tags holding extras.tar, separated by spaces (GPU libraries, b2l-wifi firmware)
         type: string
         default: ""
       publish:
