@@ -174,12 +174,28 @@ void B2LInput::initializeTouch(){
         dumpPins();
         quiesce();
 }
+/* Exynos9820 ALIVE pinctrl: GPA0 CON/DAT/PUD are at 0x00/0x04/0x08.
+ * EINT is function 0xf and PULL_NONE is 0. Only the two volume-key pins
+ * are changed; GPA0.6 (touch IRQ) and the other key GPIOs are untouched. */
+static void b2l_input_configure_volume_pins(volatile uint8_t *gpio){
+    volatile uint32_t *con=(volatile uint32_t *)(gpio+0x00);
+    volatile uint32_t *pud=(volatile uint32_t *)(gpio+0x08);
+    const uint32_t conMask=(0xfu<<12)|(0xfu<<16); /* GPA0.3 and GPA0.4 */
+    const uint32_t pudMask=(0x3u<<6)|(0x3u<<8);
+    uint32_t oldCon=*con,oldPud=*pud;
+    *con=(oldCon&~conMask)|(0xfu<<12)|(0xfu<<16);
+    *pud=oldPud&~pudMask;
+    __asm__ volatile("dsb sy":::"memory");
+    b2l_diag_record("B2L INPUT GPIO: GPA0.3/4 CON=%08x->%08x PUD=%08x->%08x readback=%08x/%08x\\n",
+        oldCon,*con,oldPud,*pud,*con,*pud);
+}
 bool B2LInput::start(IOService *provider){
     if(!IOService::start(provider))return false;
     gpioDesc=IOMemoryDescriptor::withPhysicalAddress(0x15850000,4096,kIODirectionInOut);
     if(gpioDesc)gpioMap=gpioDesc->map(kIOMapInhibitCache);
     if(!gpioMap)return false;
     gpio=(volatile uint8_t*)gpioMap->getVirtualAddress();
+    b2l_input_configure_volume_pins(gpio);
     const unsigned masks[4]={1u<<4,1u<<3,1u<<4,1u<<6};
     for(unsigned k=0;k<4;++k){unsigned off=k?4:0x44;bool down=!( *(volatile uint32_t*)(gpio+off)&masks[k]);stable[k]=candidate[k]=down;}
     i2cDesc=IOMemoryDescriptor::withPhysicalAddress(0x104b0000,4096,kIODirectionInOut);
