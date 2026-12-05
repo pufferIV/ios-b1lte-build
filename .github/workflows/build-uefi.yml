@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euxo pipefail
           git clone https://github.com/orhunnx/beyond2lte-uefi.git "$RUNNER_TEMP/beyond2lte-uefi"
-          git -C "$RUNNER_TEMP/beyond2lte-uefi" checkout --detach f122c7024c5eeef2c8c78dfd08c62708c9ef823d
+          git -C "$RUNNER_TEMP/beyond2lte-uefi" checkout --detach 42412d049040ceafe644eeca21bb8fa650ebf472
           test -d "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/Platforms/Samsung/beyond2ltePkg"
           cp -a "$RUNNER_TEMP/beyond2lte-uefi/mu-silicium-overlay/." "$WORKSPACE/"
           # The board repository keeps Samsung S5E9820 ACPI sources in a
