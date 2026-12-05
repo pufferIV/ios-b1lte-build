@@ -20,7 +20,7 @@ jobs:
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       GPU_HOME: ${{ github.workspace }}/gpuhome
-      HAKIOS_COMMIT: e5e5ae079b853b3e05f4fa89e89ffdf96a057250
+      HAKIOS_COMMIT: 305e1bdf292455e1f66c3b2afb5c11b3ff8e2f35
 
     steps:
       - name: Checkout project
