@@ -186,7 +186,7 @@ static void b2l_input_configure_volume_pins(volatile uint8_t *gpio){
     *con=(oldCon&~conMask)|(0xfu<<12)|(0xfu<<16);
     *pud=oldPud&~pudMask;
     __asm__ volatile("dsb sy":::"memory");
-    b2l_diag_record("B2L INPUT GPIO: GPA0.3/4 CON=%08x->%08x PUD=%08x->%08x readback=%08x/%08x\\n",
+    b2l_diag_record("B2L INPUT GPIO: GPA0.3/4 CON=%08x->%08x PUD=%08x->%08x readback=%08x/%08x\n",
         oldCon,*con,oldPud,*pud,*con,*pud);
 }
 bool B2LInput::start(IOService *provider){
