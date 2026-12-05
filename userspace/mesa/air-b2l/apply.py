@@ -37,10 +37,8 @@ b = """         if (false) {
 if s.count(a) != 1:
     sys.exit('air-b2l: the constant buffer binding is not as expected')
 s = s.replace(a, b)
-a = """         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
-b = """         if (false) {
-            cb.buffer = b->res;
-         } else {"""
+a = """         pipe->set_constant_buffer(pipe, stage, r->index, false, &cb);"""
+b = """         pipe->set_constant_buffer(pipe, stage, r->index, false, &cb);"""
 if s.count(a) != 1:
     sys.exit('air-b2l: set_constant_buffer is not as expected')
 s = s.replace(a, b)
