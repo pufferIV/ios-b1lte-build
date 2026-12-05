@@ -38,18 +38,9 @@ if s.count(a) != 1:
     sys.exit('air-b2l: the constant buffer binding is not as expected')
 s = s.replace(a, b)
 a = """         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
-b = """         {
-            static unsigned b2l_said;
-            if (b2l_said < 12) {
-               const uint32_t *w = (const uint32_t *)((const char *)b->map + boffset);
-               b2l_said++;
-               fprintf(stderr, "air-b2l: stage %u constant buffer %u (slot %u): %u bytes from offset %zu, %s; "
-                       "words %08x %08x %08x %08x\\n", (unsigned)stage, r->index, r->index + device->ubo_base,
-                       cb.buffer_size, boffset, cb.buffer ? "by address" : "uploaded by the driver",
-                       w[0], w[1], w[2], w[3]);
-            }
-         }
-         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
+b = """         if (false) {
+            cb.buffer = b->res;
+         } else {"""
 if s.count(a) != 1:
     sys.exit('air-b2l: set_constant_buffer is not as expected')
 s = s.replace(a, b)
