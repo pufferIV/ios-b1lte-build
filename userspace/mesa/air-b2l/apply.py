@@ -3926,45 +3926,26 @@ if 'B1L-0290' not in u:
     open(q, 'w').write(u)
 print('air-b2l: Mesa shader cache in a single file (B1L-0290)')
 
-# B1L-0308 (P17): Metal constant buffers at a 16-byte aligned offset are bound by GPU address on panfrost too. Since
-# B1L-0062 every one went as a user_buffer, and panfrost_map_constant_buffer_gpu copies the whole bound range into the
-# batch pool at each draw: 0307's profile has that memcpy as backboardd's top user function, up to 618 MB per 5 s
-# (B2L UBO). 0062's "zeros read by address" was the viewport transform (found in B1L-0065), not the binding.
-# panfrost reads a resource UBO by its address (pan_cmdstream.c panfrost_map_constant_buffer_gpu, the path GLES takes
-# for every UBO above 0) after panfrost_batch_read_rsrc; its descriptor holds at most 4096 entries of 16 bytes and
-# the pointer is shifted by 4 (genxml v7 "Uniform Buffer"), hence constant_buffer_offset_alignment 16.
-# Words panfrost pushes into the shader's uniforms (B1L-0063 pushes every UBO) are still read on the CPU, from
-# user_buffer + buffer_offset, so user_buffer is the buffer's mapping and panfrost's assert takes a resource with it.
+# B1L-0308 (P17): Metal constant buffers keep their GPU resource binding, while Panfrost's push path
+# also needs the CPU mapping. Add the mapping immediately before the Gallium bind call; this is independent
+# of the exact aligned/unaligned setup above and remains valid if earlier AIR patches reshape that setup.
 p = sys.argv[1] + '/air_metal.c'
 u = open(p).read()
-if 'B1L-0308' not in u:
-    a = """         if (boffset % device->ubo_offset_align == 0) {
-            cb.buffer = b->res;
-         } else {
-            size_t want = r->size && r->size <= left ? r->size : left;
-
-            cb.user_buffer = (const char *)b->map + boffset;
-            cb.buffer_offset = 0;
-            cb.buffer_size = (unsigned)want;
-         }"""
-    b = """         if (boffset % device->ubo_offset_align == 0) {
-            /* B2L (B1L-0308): GPU resource binding; retain its CPU mapping for Panfrost's push path */
+tag = '/* B2L (B1L-0308): CPU mapping for Panfrost UBO push */'
+if tag not in u:
+    a = """         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
+    b = """         if (cb.buffer && !cb.user_buffer) {
+            /* B2L (B1L-0308): CPU mapping for Panfrost UBO push */
             size_t want = r->size && r->size <= left ? r->size : left;
             if (r->b2l_read_end && r->b2l_read_end < want)
                want = r->b2l_read_end;
-            cb.buffer = b->res;
             cb.user_buffer = b->map;
             cb.buffer_size = (unsigned)want;
             b2l_ubo_stat(0, 0, true);
-         } else {
-            size_t want = r->size && r->size <= left ? r->size : left;
-
-            cb.user_buffer = (const char *)b->map + boffset;
-            cb.buffer_offset = 0;
-            cb.buffer_size = (unsigned)want;
-         }"""
+         }
+         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, false, &cb);"""
     if u.count(a) != 1:
-        sys.exit('air-b2l: the constant buffer binding is not as expected (B1L-0308)')
+        sys.exit('air-b2l: set_constant_buffer insertion point is not unique (B1L-0308)')
     u = u.replace(a, b)
     open(p, 'w').write(u)
 q = sys.argv[1] + '/../../gallium/drivers/panfrost/pan_cmdstream.c'
