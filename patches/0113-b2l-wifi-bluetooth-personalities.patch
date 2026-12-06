@@ -1,0 +1,12 @@
+B1L: instantiate the BCM4375 Wi-Fi and Bluetooth drivers (their IOKit personalities were missing, so neither ever started).
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -79,6 +79,8 @@
+     "     'IOMatchCategory' = IOWatchdog;"
+     "   },"
+     "   {'IOClass'=B2LInput;'IOProviderClass'=IOResources;'IOMatchCategory'=B2LInput;},"
++    "   {'IOClass'=B2LWifi;'IOProviderClass'=IOResources;'IOMatchCategory'=B2LWifi;},"
++    "   {'IOClass'=B2LBluetooth;'IOProviderClass'=IOResources;'IOMatchCategory'=B2LBluetooth;},"
+     "   {"
+     "     'IOClass' = AppleMobileFileIntegrity;"
+     "     'IOProviderClass' = IOResources;"
