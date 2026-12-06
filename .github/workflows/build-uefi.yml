@@ -24,7 +24,7 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
         with:
-          ref: s10plus-port
+          ref: beyond2lte-port
           path: project
 
       - name: Install UEFI build dependencies

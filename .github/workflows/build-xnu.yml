@@ -44,6 +44,9 @@ jobs:
           set -euo pipefail
           cp project/xnu-overlay/iokit/Kernel/arm/B2LInput.cpp project/xnu/iokit/Kernel/arm/B2LInput.cpp
           grep -q scanBus project/xnu/iokit/Kernel/arm/B2LInput.cpp
+          cp project/xnu-overlay/osfmk/arm64/b2l_prof.c project/xnu/osfmk/arm64/b2l_prof.c
+          grep -q b2l_prof project/xnu/osfmk/arm64/b2l_prof.c
+          grep -q 'PE_parse_boot_argn("b2l_prof"' project/xnu/osfmk/arm64/b2l_prof.c
 
       - name: Select Xcode 26.5
         run: |
