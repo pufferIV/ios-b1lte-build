@@ -1,0 +1,22 @@
+#!/sbin/sh
+OUTFD=$2
+ZIP=$3
+ui_print() { echo "ui_print $1" > /proc/self/fd/$OUTFD; echo "ui_print" > /proc/self/fd/$OUTFD; }
+BLK=/dev/block/sda14
+WORK=/tmp/b2lhotfix
+rm -rf $WORK
+mkdir -p $WORK
+cd $WORK
+unzip -o "$ZIP" boot.img boot.sha256 >/dev/null
+[ -f boot.img ] || { ui_print "boot.img missing"; exit 1; }
+want=$(cut -d' ' -f1 boot.sha256)
+have=$(sha256sum boot.img | cut -d' ' -f1)
+[ "$want" = "$have" ] || { ui_print "boot.img checksum mismatch"; exit 1; }
+size=$(stat -c %s boot.img)
+ui_print "Writing BOOT ($size bytes) to $BLK"
+dd if=boot.img of=$BLK bs=4096 conv=fsync 2>/dev/null || { ui_print "write failed"; exit 1; }
+sync
+back=$(dd if=$BLK bs=4096 count=$(( (size + 4095) / 4096 )) 2>/dev/null | head -c $size | sha256sum | cut -d' ' -f1)
+[ "$want" = "$back" ] || { ui_print "read-back mismatch"; exit 1; }
+ui_print "BOOT written and verified"
+exit 0

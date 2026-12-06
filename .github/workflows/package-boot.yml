@@ -9,14 +9,14 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write
 
 jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      XNU_BUILD_SHA: 41831bb9cef9efa3456d6a37bf9b3e60bf2571cd
+      XNU_BUILD_SHA: e668ff94dbc3139414b895bdee81a774e6d36241
       MU_SHA: 2147dec93fc293ec85b1814a828816130d6f93b7
       BOARD_REPO_SHA: f122c7024c5eeef2c8c78dfd08c62708c9ef823d
       B2L_BOARD: beyond2lte
@@ -139,6 +139,21 @@ jobs:
           test "$(stat -c %s project/out/first-boot/boot.img)" -le 67108864
           sha256sum project/out/first-boot/boot.img
           tar -tf project/out/first-boot/beyond2lte-xnu-boot.tar
+
+      - name: Build the TWRP flashable zip
+        run: |
+          set -euxo pipefail
+          z=project/out/first-boot/zip
+          rm -rf "$z"
+          mkdir -p "$z"
+          cp -r project/tools/flash-kit/twrp-zip/META-INF "$z/"
+          cp project/out/first-boot/boot.img "$z/boot.img"
+          sha256sum project/out/first-boot/boot.img | cut -d' ' -f1 > "$z/boot.sha256"
+          (cd "$z" && zip -r -X ../b2l-boot-hotfix.zip META-INF boot.img boot.sha256)
+          ls -l project/out/first-boot/b2l-boot-hotfix.zip
+          tag="boot-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BOOT hotfix, run $GITHUB_RUN_ID" --notes "TWRP zip: Install b2l-boot-hotfix.zip (writes BOOT only)"
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" project/out/first-boot/b2l-boot-hotfix.zip project/out/first-boot/boot.img
 
       - name: Upload offline first-boot package
         uses: actions/upload-artifact@v4
