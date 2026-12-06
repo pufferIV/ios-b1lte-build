@@ -27,6 +27,7 @@
 #include <arm64/proc_reg.h>
 #include <mach/arm/thread_status.h>
 #include <libkern/OSAtomic.h>
+#include <pexpert/pexpert.h>
 #include <kern/counter.h>
 
 extern char *proc_name_address(void *p);
@@ -526,6 +527,8 @@ b2l_prof_start(void)
 {
 	static int started;
 	thread_t th;
+	uint32_t want = 0;
+	if (!PE_parse_boot_argn("b2l_prof", &want, sizeof(want)) || want == 0) return;
 	if (!OSCompareAndSwap(0, 1, &started)) return;
 	if (kernel_thread_start(b2l_prof_thread_main, NULL, &th) == KERN_SUCCESS) {
 		thread_set_thread_name(th, "b2l.prof");
