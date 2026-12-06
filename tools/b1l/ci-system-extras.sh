@@ -8,7 +8,11 @@ image="$root/out/system/b1l-system.img"
 work="$(mktemp -d)"
 for tag in $tags; do
   mkdir -p "$work/$tag"
-  gh release download "$tag" --repo "${GITHUB_REPOSITORY:?}" --pattern '*.tar' --dir "$work/$tag"
+  for try in 1 2 3 4 5; do
+    gh release download "$tag" --repo "${GITHUB_REPOSITORY:?}" --pattern '*.tar' --dir "$work/$tag" && break
+    [[ $try -lt 5 ]] || exit 1
+    sleep 20
+  done
   for t in "$work/$tag"/*.tar; do tar -xf "$t" -C "$work/$tag"; done
   [[ -d "$work/$tag/extras" ]] || { echo "extras.tar of $tag must contain a top-level extras/ directory" >&2; exit 1; }
 done
