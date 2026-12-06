@@ -12,11 +12,11 @@ unzip -o "$ZIP" boot.img boot.sha256 >/dev/null
 want=$(cut -d' ' -f1 boot.sha256)
 have=$(sha256sum boot.img | cut -d' ' -f1)
 [ "$want" = "$have" ] || { ui_print "boot.img checksum mismatch"; exit 1; }
-size=$(stat -c %s boot.img)
+size=$(wc -c < boot.img)
 ui_print "Writing BOOT ($size bytes) to $BLK"
 dd if=boot.img of=$BLK bs=4096 conv=fsync 2>/dev/null || { ui_print "write failed"; exit 1; }
 sync
-back=$(dd if=$BLK bs=4096 count=$(( (size + 4095) / 4096 )) 2>/dev/null | head -c $size | sha256sum | cut -d' ' -f1)
+back=$(head -c $size $BLK | sha256sum | cut -d' ' -f1)
 [ "$want" = "$back" ] || { ui_print "read-back mismatch"; exit 1; }
 ui_print "BOOT written and verified"
 exit 0
