@@ -10,6 +10,7 @@ port="${S10_PORT:-$HOME/Developer/s10-port}"
 repo="${B2L_ROOT:-$port/beyond2lte-ios}"
 python="${PY_ENV:-$HOME/Developer/tools/mamba/envs/s10}/bin/python3"
 root_image="$repo/out/ipsw/ios26-userdata.hfs.img"
+root_header_input="${B2L_ROOT_HEADER:-}"
 out="$repo/out/system"
 partition_bytes=$B2L_SYSTEM_BYTES
 log_bytes=$((16 * 1024 * 1024))       # B2L_SYSTEM_LOG_BYTES
@@ -18,7 +19,11 @@ cache_target=$((5520 * 1024 * 1024))  # about 5.52 GiB, as on the S10+
 cache_bytes=$(( 8192 + (cache_target - 8192) / 24576 * 24576 ))
 image="$out/b1l-system.img"
 
-[[ -f "$root_image" ]] || { echo "missing $root_image" >&2; exit 1; }
+if [[ -z "$root_header_input" ]]; then
+  [[ -f "$root_image" ]] || { echo "missing $root_image (or set B2L_ROOT_HEADER to an existing 4096-byte root header)" >&2; exit 1; }
+else
+  [[ -f "$root_header_input" ]] || { echo "missing B2L_ROOT_HEADER=$root_header_input" >&2; exit 1; }
+fi
 [[ ! -e "$image" ]] || { echo "$image exists; move it away first" >&2; exit 1; }
 (( hfs_bytes % 4096 == 0 )) || { echo "HFS size not 4 KiB aligned" >&2; exit 1; }
 mkdir -p "$out"
@@ -31,7 +36,12 @@ hfs="$out/b1l-system-hfs.cdr"
 [[ $(stat -f %z "$hfs") -eq $hfs_bytes ]] || { echo "unexpected HFS image length" >&2; exit 1; }
 
 echo "== 2/6 root identity from the iOS root header"
-head -c 4096 "$root_image" > "$out/root-header.bin"
+if [[ -n "$root_header_input" ]]; then
+  cp "$root_header_input" "$out/root-header.bin"
+else
+  head -c 4096 "$root_image" > "$out/root-header.bin"
+fi
+[[ "$(stat -f %z "$out/root-header.bin")" -eq 4096 ]] || { echo "root header must be exactly 4096 bytes" >&2; exit 1; }
 
 echo "== 3/6 create and grow b2l-cache.bin to $cache_bytes bytes"
 mnt=$(hdiutil attach -plist -nobrowse -imagekey diskimage-class=CRawDiskImage "$hfs" |

@@ -1,0 +1,120 @@
+name: Build B2L SYSTEM only (preserve USERDATA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      root_header_b64:
+        description: Base64 of the first 4096 bytes of the existing USERDATA image (not the whole image)
+        required: true
+        type: string
+      extras_release:
+        description: Optional release tag(s) containing extras.tar; separate multiple tags with spaces
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  system:
+    runs-on: macos-26-intel
+    timeout-minutes: 180
+    env:
+      B2L_BOARD: beyond2lte
+      S10_PORT: ${{ github.workspace }}/work
+      B2L_ROOT: ${{ github.workspace }}/project
+      PY_ENV: ${{ runner.temp }}/python
+      GH_TOKEN: ${{ github.token }}
+      EXTRAS_RELEASE: ${{ inputs.extras_release }}
+
+    steps:
+      - name: Checkout selected project branch
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Prepare Python environment
+        run: |
+          set -euo pipefail
+          python3 -m venv "$PY_ENV"
+          echo "PY_ENV=$PY_ENV" >> "$GITHUB_ENV"
+          mkdir -p "$S10_PORT"
+
+      - name: Validate existing root header (4096 bytes only)
+        env:
+          ROOT_HEADER_B64: ${{ inputs.root_header_b64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          data = base64.b64decode(os.environ["ROOT_HEADER_B64"].strip(), validate=True)
+          if len(data) != 4096:
+              raise SystemExit(f"expected exactly 4096 bytes, got {len(data)}")
+          path = Path(os.environ["RUNNER_TEMP"]) / "b2l-root-header.bin"
+          path.write_bytes(data)
+          print(f"validated existing root header: {len(data)} bytes")
+          PY
+          echo "B2L_ROOT_HEADER=$RUNNER_TEMP/b2l-root-header.bin" >> "$GITHUB_ENV"
+
+      - name: Check available disk space
+        run: |
+          set -euo pipefail
+          free_gib="$(df -g /System/Volumes/Data | awk 'NR==2{print $4}')"
+          echo "free disk: ${free_gib} GiB"
+          [ "$free_gib" -ge 25 ] || { echo "at least 25 GiB free disk space is required" >&2; exit 1; }
+
+      - name: Build SYSTEM image only
+        run: |
+          set -euo pipefail
+          bash project/tools/b1l/build-system-image.sh
+          test "$(stat -f %z project/out/system/b1l-system.img)" -eq 5976883200
+
+      - name: Add optional extras to SYSTEM
+        if: ${{ inputs.extras_release != '' }}
+        env:
+          EXTRAS_RELEASE: ${{ inputs.extras_release }}
+        run: |
+          set -euo pipefail
+          bash project/tools/b1l/ci-system-extras.sh "$EXTRAS_RELEASE"
+
+      - name: Prepare standalone SYSTEM artifact
+        run: |
+          set -euo pipefail
+          mkdir -p project/out/dist-system-only
+          cp project/out/system/b1l-system.img project/out/dist-system-only/system.img
+          shasum -a 256 project/out/dist-system-only/system.img > project/out/dist-system-only/SHA256SUMS.txt
+          {
+            echo "board: beyond2lte (SM-G975F)"
+            echo "source commit: $GITHUB_SHA"
+            echo "system bytes: $(stat -f %z project/out/dist-system-only/system.img)"
+            echo "root header bytes consumed: 4096 (existing USERDATA; not rebuilt)"
+            echo "userdata image built: no"
+            echo "userdata partition written: no"
+            echo "phone partitions written: none"
+            echo "warning: fresh SYSTEM image; only extras from the selected release tags are included"
+            echo "extras release tags: ${EXTRAS_RELEASE:-none}"
+            cat project/out/dist-system-only/SHA256SUMS.txt
+          } > project/out/dist-system-only/MANIFEST.txt
+          cat project/out/dist-system-only/MANIFEST.txt
+
+      - name: Upload SYSTEM-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-system-only
+          path: project/out/dist-system-only/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-system-only-logs
+          path: |
+            project/out/system/*.json
+            project/out/system/*.sha256
+          if-no-files-found: ignore
+          retention-days: 14
