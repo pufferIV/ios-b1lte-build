@@ -4,7 +4,7 @@
 # (GL_BUILD=~/Developer/s10-port/build-audio b1l-tools/system-add-fast.sh $V); the kernel publishes it
 # to /System/Library/Audio/Plug-Ins/HAL/HakiosAudio.driver/ (xnu-overlay bsd/kern/b2l_audio_seed.h).
 set -euo pipefail
-V=${V:-b2l-audio-v1}
+V=${V:-b2l-audio-v2}
 D=$(cd "$(dirname "$0")" && pwd)
 O=${S10_PORT:-$HOME/Developer/s10-port}/build-audio/$V
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
