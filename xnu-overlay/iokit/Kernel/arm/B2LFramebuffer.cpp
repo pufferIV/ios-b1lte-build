@@ -151,6 +151,7 @@ static void b2l_zc_init(uint64_t panel);
 static bool b2l_zc_show(uint64_t phys, uint32_t bytesPerRow);
 static bool b2l_zc_active(void);
 bool HakiosMaliDrawn(B2LSurface *surface, uint64_t milliseconds);
+bool HakiosMaliDrawnBatch(B2LSurface **surfaces, uint32_t count, uint64_t milliseconds);
 
 /* B1L-0361 (brightness, step 2 of the brief: requests logged, nothing sent to the panel). As ios-pipa 0154 (MIT,
  * SweetFramebuffer.cpp): an AppleARMBacklight under AppleCLCD, backlight-control true, IODisplayParameters
@@ -446,12 +447,28 @@ AppleCLCD::swap(const uint8_t *rec)
 	/* B1L-0348: zero-copy wanted the updated mask to be exactly one bit; QuartzCore also marks layers it clears
 	 * (no surface), and only the last layer drawn counts when it covers the panel */
 	uint32_t ids[B2L_FB_LAYERS], first = 0;
+	B2LSurface *ready[B2L_FB_LAYERS] = { NULL, NULL, NULL, NULL };
 	for (uint32_t i = 0; i < B2L_FB_LAYERS; i++) {
 		ids[i] = get32(rec, 0x9c + 4 * i);
 	}
+	/* Hold all updated surfaces and wait once for the greatest Mali sequence.
+	 * The GPU queue is FIFO, so that fence covers every earlier layer job. */
+	for (uint32_t i = 0; i < B2L_FB_LAYERS; i++) {
+		if (!(mask & (1u << i)) || (disabled & (1u << i)) || ids[i] == 0) {
+			continue;
+		}
+		ready[i] = b2l_surface_copy(ids[i]);
+	}
+	if (!HakiosMaliDrawnBatch(ready, B2L_FB_LAYERS, 100)) {
+		b2l_diag_record("B2L FB: swap %u deferred; Mali layer batch is not ready\n", get32(rec, 0x98));
+		for (uint32_t j = 0; j < B2L_FB_LAYERS; j++) {
+			OSSafeReleaseNULL(ready[j]);
+		}
+		return;
+	}
 	int top = b2l_top_layer(mask, disabled, ids, B2L_FB_LAYERS);
 	bool covered = false;
-	B2LSurface *last = top >= 0 && !fScaled ? b2l_surface_copy(ids[top]) : NULL;
+	B2LSurface *last = top >= 0 && !fScaled ? ready[top] : NULL;
 	if (last != NULL) {
 		const uint8_t *a = rec + 0xac + 16 * top, *b = rec + 0x10c + 16 * top;
 		uint64_t phys = last == fSurface ? fPhys : last->scanoutPhys;
@@ -475,7 +492,6 @@ AppleCLCD::swap(const uint8_t *rec)
 		if (covered) {
 			first = (uint32_t)top;
 		}
-		last->release();
 	}
 	for (uint32_t layer = first; layer < B2L_FB_LAYERS; layer++) {
 		uint32_t id = ids[layer];
@@ -488,7 +504,8 @@ AppleCLCD::swap(const uint8_t *rec)
 		if (!(mask & (1u << layer)) || (disabled & (1u << layer)) || id == 0) {
 			continue;
 		}
-		B2LSurface *s = b2l_surface_copy(id);
+		B2LSurface *s = ready[layer];
+		ready[layer] = NULL;
 		if (b2l_fb_swaps_logged < 16) {
 			b2l_fb_swaps_logged++;
 			IOLog("B2L FB: swap %u layer %u surface %u %ux%u fmt 0x%x bpr %u a %d,%d %ux%u b %d,%d %dx%d\n",
@@ -499,9 +516,7 @@ AppleCLCD::swap(const uint8_t *rec)
 		if (s == NULL) {
 			continue;
 		}
-		/* B1L-0096: what the GPU draws into it, finished before it is shown (nothing waited for it until now:
-		 * frames were shown half drawn) */
-		(void)HakiosMaliDrawn(s, 100);
+		/* GPU completion was checked for the complete layer batch before scan-out. */
 		{
 			uint64_t phys = s == fSurface ? fPhys : s->scanoutPhys;
 			if (phys != 0 && covered && (int)layer == top && b2l_zc_show(phys, s->bytesPerRow)) {
@@ -540,6 +555,9 @@ AppleCLCD::swap(const uint8_t *rec)
         }
 
 		s->release();
+	}
+	for (uint32_t i = 0; i < B2L_FB_LAYERS; i++) {
+		OSSafeReleaseNULL(ready[i]);
 	}
 }
 
