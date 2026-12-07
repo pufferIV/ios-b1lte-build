@@ -123,6 +123,13 @@ jobs:
           mkdir -p project/out/uefi
           cp "$LOADER" project/out/uefi/XnuLoader.efi
           cp "${FDS[0]}" project/out/uefi/beyond2lte-uefi.fd
+          # Minimal inputs needed by package-boot.py; no full Mu workspace artifact.
+          mkdir -p project/out/uefi/packaging/BootShim \
+            project/out/uefi/packaging/Resources/Scripts \
+            project/out/uefi/packaging/Resources/DTBs
+          cp "$WORKSPACE/BootShim/BootShim.S" project/out/uefi/packaging/BootShim/BootShim.S
+          cp "$WORKSPACE/Resources/Scripts/mkbootimg.py" project/out/uefi/packaging/Resources/Scripts/mkbootimg.py
+          cp "$WORKSPACE/Resources/DTBs/beyond2lte.dtb" project/out/uefi/packaging/Resources/DTBs/beyond2lte.dtb
           python3 - <<'PY'
           import hashlib, json
           from pathlib import Path
