@@ -492,7 +492,6 @@ AppleCLCD::swap(const uint8_t *rec)
 		if (covered) {
 			first = (uint32_t)top;
 		}
-
 	}
 	for (uint32_t layer = first; layer < B2L_FB_LAYERS; layer++) {
 		uint32_t id = ids[layer];
