@@ -22,9 +22,9 @@ jobs:
     timeout-minutes: 30
     env:
       B2L_BOARD: beyond2lte
-      GH_TOKEN: \${{ github.token }}
-      XNU_RUN_ID: \${{ inputs.xnu_run_id }}
-      UEFI_RUN_ID: \${{ inputs.uefi_run_id }}
+      GH_TOKEN: ${{ github.token }}
+      XNU_RUN_ID: ${{ inputs.xnu_run_id }}
+      UEFI_RUN_ID: ${{ inputs.uefi_run_id }}
 
     steps:
       - name: Checkout selected project branch
