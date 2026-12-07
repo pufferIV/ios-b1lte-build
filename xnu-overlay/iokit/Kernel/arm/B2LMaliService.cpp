@@ -382,6 +382,88 @@ HakiosMaliDrawn(MiniIOSurface * surface, uint64_t milliseconds)
 	return true;
 }
 
+/*
+ * Wait for a complete set of surfaces with one queue fence. Mali jobs are
+ * submitted to one FIFO queue, so completion of the greatest sequence also
+ * completes every earlier sequence used by the other layers. This avoids
+ * serial wait/sleep cycles for each layer of one framebuffer swap.
+ *
+ * The framebuffer has four layer slots; keep the bound explicit so a bad
+ * caller cannot make this kernel helper walk an unbounded client array.
+ */
+bool
+HakiosMaliDrawnBatch(MiniIOSurface **surfaces, uint32_t count, uint64_t milliseconds)
+{
+	uint64_t seqs[4] = { 0, 0, 0, 0 };
+	uint64_t interval, deadline;
+
+	if (surfaces == NULL || count > 4) {
+		return false;
+	}
+	if (count == 0 || !hakios_mali_ready()) {
+		return true;
+	}
+	nanoseconds_to_absolutetime(milliseconds * NSEC_PER_MSEC, &interval);
+	deadline = mach_absolute_time() + interval;
+
+	for (;;) {
+		uint64_t greatest = 0;
+
+		for (uint32_t i = 0; i < count; i++) {
+			MiniIOSurface *surface = surfaces[i];
+			uint64_t seq;
+
+			if (surface == NULL) {
+				seqs[i] = 0;
+				continue;
+			}
+			while ((seq = surface->maliSeq) == MALI_SEQ_PENDING && mach_absolute_time() < deadline) {
+				delay_for_interval(MALI_ASK_AGAIN_US, NSEC_PER_USEC);
+			}
+			if (seq == MALI_SEQ_PENDING) {
+				return false;
+			}
+			seqs[i] = seq;
+			if (seq > greatest) {
+				greatest = seq;
+			}
+		}
+
+		if (greatest != 0) {
+			uint64_t now = mach_absolute_time(), left = 0;
+			if (now < deadline) {
+				absolutetime_to_nanoseconds(deadline - now, &left);
+			}
+			if (!hakios_mali_wait(greatest, left)) {
+				return false;
+			}
+		}
+
+		/* A layer may have been submitted again while the fence was pending.
+		 * Re-snapshot rather than presenting pixels from an unfinished job. */
+		bool stable = true;
+		for (uint32_t i = 0; i < count; i++) {
+			if (surfaces[i] != NULL && surfaces[i]->maliSeq != seqs[i]) {
+				stable = false;
+				break;
+			}
+		}
+		if (stable) {
+			break;
+		}
+		if (mach_absolute_time() >= deadline) {
+			return false;
+		}
+	}
+
+	for (uint32_t i = 0; i < count; i++) {
+		if (surfaces[i] != NULL && seqs[i] != 0) {
+			flushSurface(surfaces[i]);
+		}
+	}
+	return true;
+}
+
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
 class HakiosMali : public IOService
