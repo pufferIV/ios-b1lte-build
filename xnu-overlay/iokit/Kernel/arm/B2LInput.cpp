@@ -175,15 +175,15 @@ void B2LInput::initializeTouch(){
         quiesce();
 }
 /* Exynos9820 ALIVE pinctrl: GPA0 CON/DAT/PUD are at 0x00/0x04/0x08.
- * EINT is function 0xf and PULL_NONE is 0. Only the two volume-key pins
- * are changed; GPA0.6 (touch IRQ) and the other key GPIOs are untouched. */
+ * This driver polls DAT, so configure the volume pins as GPIO inputs (fn 0),
+ * not EINT (fn 0xf). Only GPA0.3/4 are changed; GPA0.6 (touch IRQ) is untouched. */
 static void b2l_input_configure_volume_pins(volatile uint8_t *gpio){
     volatile uint32_t *con=(volatile uint32_t *)(gpio+0x00);
     volatile uint32_t *pud=(volatile uint32_t *)(gpio+0x08);
     const uint32_t conMask=(0xfu<<12)|(0xfu<<16); /* GPA0.3 and GPA0.4 */
     const uint32_t pudMask=(0x3u<<6)|(0x3u<<8);
     uint32_t oldCon=*con,oldPud=*pud;
-    *con=(oldCon&~conMask)|(0xfu<<12)|(0xfu<<16);
+    *con=oldCon&~conMask;
     *pud=oldPud&~pudMask;
     __asm__ volatile("dsb sy":::"memory");
     b2l_diag_record("B2L INPUT GPIO: GPA0.3/4 CON=%08x->%08x PUD=%08x->%08x readback=%08x/%08x\n",
@@ -287,10 +287,11 @@ void B2LInput::poll(OSObject *owner,IOTimerEventSource *sender){
     if(work>s->maxPollWorkUS)s->maxPollWorkUS=work;
     if(end-s->lastDiagnostic>=10000000){
         s->lastDiagnostic=end;
-        b2l_diag_record("B2L INPUT PERF: sec=%llu polls=%llu wire=%llu updates=%llu bulk=%llu max_pending=%u transfer_failures=%llu max_gap_us=%llu max_work_us=%llu max_transfer_us=%llu bus_us=%llu enabled=%d init_attempts=%u init_pending=%d\n",
+        b2l_diag_record("B2L INPUT PERF: sec=%llu polls=%llu wire=%llu updates=%llu bulk=%llu max_pending=%u transfer_failures=%llu max_gap_us=%llu max_work_us=%llu max_transfer_us=%llu bus_us=%llu enabled=%d init_attempts=%u init_pending=%d gpio0_dat=%08x gpio2_dat=%08x\n",
             end/1000000,s->pollCount,s->eventCount,s->updateCount,s->bulkCount,
             s->maxPending,s->transferFailures,s->maxPollGapUS,s->maxPollWorkUS,
-            s->maxTransferUS,s->transferTimeUS,s->touch,s->initAttempts,s->initPending);
+            s->maxTransferUS,s->transferTimeUS,s->touch,s->initAttempts,s->initPending,
+            *(volatile uint32_t*)(s->gpio+0x04),*(volatile uint32_t*)(s->gpio+0x44));
         s->maxPending=0;s->maxPollGapUS=0;s->maxPollWorkUS=0;s->maxTransferUS=0;
     }
     sender->setTimeoutMS(20);
