@@ -94,6 +94,7 @@ jobs:
             echo "userdata image built: no"
             echo "userdata partition written: no"
             echo "phone partitions written: none"
+            echo "warning: fresh SYSTEM image; only extras from the selected release tags are included"
             echo "extras release tags: ${EXTRAS_RELEASE:-none}"
             cat project/out/dist-system-only/SHA256SUMS.txt
           } > project/out/dist-system-only/MANIFEST.txt
