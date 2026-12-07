@@ -1,0 +1,92 @@
+name: Add Hakios Audio HAL to existing SYSTEM
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_release:
+        description: Existing SYSTEM release tag to preserve (must already contain the working Wi-Fi/BT extras)
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  audio:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: beyond2lte-port
+          path: project
+
+      - name: Install zstd
+        run: brew install zstd
+
+      - name: Download and verify existing SYSTEM
+        env:
+          BASE: ${{ inputs.base_release }}
+        run: |
+          set -euo pipefail
+          mkdir -p dl project/out/system
+          gh release download "$BASE" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'system.img.zst' --pattern 'SHA256SUMS-raw.txt' --dir dl
+          expected="$(awk '$2=="system.img"{print $1}' dl/SHA256SUMS-raw.txt)"
+          test -n "$expected"
+          zstd -d -q -f dl/system.img.zst -o project/out/system/b1l-system.img
+          actual="$(shasum -a 256 project/out/system/b1l-system.img | awk '{print $1}')"
+          echo "SYSTEM base SHA256: $actual"
+          test "$actual" = "$expected"
+
+      - name: Build Hakios Audio HAL for iOS 26
+        run: |
+          set -euo pipefail
+          S10_PORT="$GITHUB_WORKSPACE/project" V=b2l-audio-v2 \
+            bash project/userspace/audio-plugin/build.sh
+          test -s project/build-audio/b2l-audio-v2/HakiosAudio
+          test -s project/build-audio/b2l-audio-v2/Info.plist
+          plutil -lint project/build-audio/b2l-audio-v2/Info.plist
+          lipo -archs project/build-audio/b2l-audio-v2/HakiosAudio | grep -q arm64e
+
+      - name: Add audio plug-in without replacing existing SYSTEM contents
+        run: |
+          set -euo pipefail
+          image="project/out/system/b1l-system.img"
+          mnt="$(hdiutil attach -plist -nobrowse -imagekey diskimage-class=CRawDiskImage "$image" |
+            grep -A1 '<key>mount-point</key>' | grep -o '<string>.*</string>' | sed 's/<[^>]*>//g' | head -1)"
+          test -n "$mnt"
+          trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || hdiutil detach -force "$mnt" >/dev/null 2>&1 || true' EXIT
+          mkdir -p "$mnt/b2l-audio-v2"
+          ditto --nohfsCompression project/build-audio/b2l-audio-v2/HakiosAudio "$mnt/b2l-audio-v2/HakiosAudio"
+          ditto --nohfsCompression project/build-audio/b2l-audio-v2/Info.plist "$mnt/b2l-audio-v2/Info.plist"
+          test -s "$mnt/b2l-audio-v2/HakiosAudio"
+          test -s "$mnt/b2l-audio-v2/Info.plist"
+          shasum -a 256 "$mnt/b2l-audio-v2/"*
+          sync
+          hdiutil detach "$mnt" >/dev/null
+          trap - EXIT
+
+      - name: Compress and publish updated SYSTEM
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zstd -T0 -3 -q -o dist/system.img.zst project/out/system/b1l-system.img
+          shasum -a 256 project/out/system/b1l-system.img | \
+            sed 's|project/out/system/b1l-system.img|system.img|' > dist/SHA256SUMS-raw.txt
+          {
+            echo "base release: ${{ inputs.base_release }}"
+            echo "added: /b2l-audio-v2/HakiosAudio"
+            echo "added: /b2l-audio-v2/Info.plist"
+            echo "Wi-Fi/BT and all other base SYSTEM contents preserved"
+            cat dist/SHA256SUMS-raw.txt
+          } > dist/MANIFEST.txt
+          tag="system-audio-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "SYSTEM with Hakios Audio HAL, run $GITHUB_RUN_ID" \
+            --notes "Updated SYSTEM image. This does not flash a device; flash SYSTEM only after verifying the manifest and SHA256."
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber dist/*
