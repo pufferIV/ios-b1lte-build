@@ -31,12 +31,12 @@ The workflow uploads `b2l-system-only` with `system.img`, SHA-256 and a manifest
 
 For the kernel hotfix, run these workflows on the same repository:
 
-1. **Build B2L XNU kernel** — select this branch; it builds the XNU overlay and uploads \`b2l-xnu-build\`.
-2. **Build B2L UEFI firmware** — uploads \`b2l-uefi-firmware\`, including the FD, EFI loader and the three small packaging inputs.
-3. **Package B2L BOOT image (no device writes)** — enter the numeric run IDs from steps 1 and 2. It downloads both artifacts, creates and verifies \`boot.img\`, and uploads \`b2l-boot-image\`.
+1. **Build B2L XNU kernel** — select this branch; it builds the XNU overlay and uploads `b2l-xnu-build`.
+2. **Build B2L UEFI firmware** — uploads `b2l-uefi-firmware`, including the FD, EFI loader and the three small packaging inputs.
+3. **Package B2L BOOT image (no device writes)** — enter the numeric run IDs from steps 1 and 2. It downloads both artifacts, creates and verifies `boot.img`, and uploads `b2l-boot-image`.
 
 The package workflow enforces the known beyond2lte BOOT partition ceiling (57,671,680 bytes). It does not flash the phone.
 
 ## Important SYSTEM warning
 
-The SYSTEM-only workflow creates a fresh SYSTEM filesystem. It contains the native cache and persistent log region, plus only the extras explicitly selected in \`extras_release\`. It does not automatically copy the current phone's \`/b2l-wifi\` firmware or existing Metal libraries. Do not flash this image until every currently required SYSTEM extra has been included and verified. The Mali/frame-pacing kernel hotfix itself needs only a new BOOT image; it does not require replacing SYSTEM.
+The SYSTEM-only workflow creates a fresh SYSTEM filesystem. It contains the native cache and persistent log region, plus only the extras explicitly selected in `extras_release`. It does not automatically copy the current phone's `/b2l-wifi` firmware or existing Metal libraries. Do not flash this image until every currently required SYSTEM extra has been included and verified. The Mali/frame-pacing kernel hotfix itself needs only a new BOOT image; it does not require replacing SYSTEM.
