@@ -1,0 +1,102 @@
+name: Package B2L BOOT image (no device writes)
+
+on:
+  workflow_dispatch:
+    inputs:
+      xnu_run_id:
+        description: Actions run ID from Build B2L XNU kernel
+        required: true
+        type: string
+      uefi_run_id:
+        description: Actions run ID from Build B2L UEFI firmware
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      B2L_BOARD: beyond2lte
+      GH_TOKEN: \${{ github.token }}
+      XNU_RUN_ID: \${{ inputs.xnu_run_id }}
+      UEFI_RUN_ID: \${{ inputs.uefi_run_id }}
+
+    steps:
+      - name: Checkout selected project branch
+        uses: actions/checkout@v4
+        with:
+          path: project
+
+      - name: Install packaging tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang llvm python3
+
+      - name: Download the selected build artifacts
+        run: |
+          set -euo pipefail
+          [[ "$XNU_RUN_ID" =~ ^[0-9]+$ ]] || { echo "xnu_run_id must be numeric" >&2; exit 1; }
+          [[ "$UEFI_RUN_ID" =~ ^[0-9]+$ ]] || { echo "uefi_run_id must be numeric" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/xnu" "$RUNNER_TEMP/uefi"
+          gh run download "$XNU_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name b2l-xnu-build --dir "$RUNNER_TEMP/xnu"
+          gh run download "$UEFI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name b2l-uefi-firmware --dir "$RUNNER_TEMP/uefi"
+
+      - name: Assemble minimal Mu packaging tree
+        run: |
+          set -euo pipefail
+          MU="$RUNNER_TEMP/mu-package"
+          mkdir -p "$MU/BootShim" "$MU/Resources/Scripts" "$MU/Resources/DTBs"
+          cp "$(find "$RUNNER_TEMP/uefi" -type f -name beyond2lte-uefi.fd -print -quit)" \
+            "$RUNNER_TEMP/beyond2lte-uefi.fd"
+          cp "$(find "$RUNNER_TEMP/uefi" -type f -name XnuLoader.efi -print -quit)" \
+            "$RUNNER_TEMP/XnuLoader.efi"
+          cp "$(find "$RUNNER_TEMP/uefi" -type f -name BootShim.S -print -quit)" \
+            "$MU/BootShim/BootShim.S"
+          cp "$(find "$RUNNER_TEMP/uefi" -type f -name mkbootimg.py -print -quit)" \
+            "$MU/Resources/Scripts/mkbootimg.py"
+          cp "$(find "$RUNNER_TEMP/uefi" -type f -name beyond2lte.dtb -print -quit)" \
+            "$MU/Resources/DTBs/beyond2lte.dtb"
+          KERNEL="$(find "$RUNNER_TEMP/xnu" -type f -name mach.development.b2l -print -quit)"
+          test -s "$KERNEL"
+          test -s "$RUNNER_TEMP/beyond2lte-uefi.fd"
+          test -s "$RUNNER_TEMP/XnuLoader.efi"
+          test -s "$MU/BootShim/BootShim.S"
+          test -s "$MU/Resources/Scripts/mkbootimg.py"
+          test -s "$MU/Resources/DTBs/beyond2lte.dtb"
+          echo "B2L_KERNEL=$KERNEL" >> "$GITHUB_ENV"
+          echo "B2L_MU_PACKAGE=$MU" >> "$GITHUB_ENV"
+
+      - name: Build and verify boot.img
+        run: |
+          set -euo pipefail
+          python3 project/scripts/package-boot.py \
+            --mu "$B2L_MU_PACKAGE" \
+            --firmware "$RUNNER_TEMP/beyond2lte-uefi.fd" \
+            --kernel "$B2L_KERNEL" \
+            --loader "$RUNNER_TEMP/XnuLoader.efi" \
+            --output-dir project/out/boot-image \
+            --max-image-bytes 57671680 \
+            --boot-partition-bytes 57671680 \
+            --clang "$(command -v clang)" \
+            --objcopy "$(command -v llvm-objcopy)"
+          python3 project/scripts/package-boot.py --verify project/out/boot-image/boot.img
+          shasum -a 256 project/out/boot-image/boot.img
+
+      - name: Upload BOOT image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-boot-image
+          path: |
+            project/out/boot-image/boot.img
+            project/out/boot-image/manifest.json
+            project/out/boot-image/beyond2lte-xnu-boot.tar
+          if-no-files-found: error
+          retention-days: 14
