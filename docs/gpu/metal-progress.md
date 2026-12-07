@@ -258,3 +258,15 @@ Build-by-build reports (French): `docs/journal/build-b1l-0285.md` … `build-b1l
   - 0352 adds `air.is_uniform`, `llvm.assume`, a general bitcast, ASTC LDR sampling and zeros for an unbound constant buffer. Its log has no abort and no ASTC refusal, but the thumbnails stayed invisible.
   - 0353 loads flat 16-bit varyings in 32 bits, as Bifrost before v9 requires (thumbnail opacity read as 0, deduced from the compiler; its assertion reproduced on the Mac). Flashed; no test log read.
 - **Paused after 0353. Remaining:** CPU/GPU split of busy game frames, Liquid Glass flicker, Apple's wallpapers, Photos editing to confirm, ASTC rendering never seen, WebKit's GPU process on the Mali, hardware video decoding (Exynos MFC, not started).
+
+
+## S10+ frame-pacing hotfix (2026-12-07; source-only, not yet built)
+
+The 7 December S10+ log measured 25,078 Mali submissions and 539 displayed swaps in 10 seconds, with 82,653 draws, 1,524 glass operations and 4,286 blur operations. The kernel-side hotfix makes two bounded changes:
+
+- b2l_mali_core.c: when the FIFO already has a successor job, the worker polls for at most 500 µs with yield before falling back to the existing sleep path. Idle queues still sleep. mali_spin_us=0 disables this; values are capped at 2,000 µs.
+- B2LMaliService.cpp + B2LFramebuffer.cpp: wait once for the greatest sequence among the four updated layers (the Mali queue is FIFO), then invalidate each surface. If the batch does not finish within 100 ms, defer the whole swap and preserve the previous complete frame.
+
+This does not merge Metal render passes or reduce the number of Panfrost submissions. The current S10+ tree publishes the B2LMetalv168 accelerator but does not contain its command-buffer implementation source. The S20 reference's Redwood Metal driver explicitly defers draws and submits/fences once per command buffer; that is the right architectural direction to investigate, but its iOS 16 / Exynos 990 implementation cannot be copied wholesale to the iOS 26 / Exynos 9820 port.
+
+Validation status: source review only. No XNU build, device test, GitHub Actions run or flash has been performed for this hotfix.
