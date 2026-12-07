@@ -20,7 +20,8 @@ struct OSObject{};
 struct IOTimerEventSource{unsigned ms=0;void setTimeoutMS(unsigned n){ms=n;}};
 static uint64_t tick=1;
 static std::vector<std::tuple<int,int,int,int>> delivered;
-void b2l_hid_key(int,int){}
+static std::vector<std::pair<int,int>> keys;
+void b2l_hid_key(int key,int down){keys.emplace_back(key,down);}
 void b2l_hid_touch(int f,int d,int x,int y){delivered.emplace_back(f,d,x,y);}
 void IOLog(const char*,...){}
 void b2l_diag_record(const char*,...){}
@@ -90,6 +91,20 @@ int main(){
   for(unsigned i=0;i<3;i++){s.add(0x60,{Event{}},false);B2LInput::poll(&s,&timer);}
   assert(!s.touch&&s.transferFailures==3&&s.quiesced==1&&delivered.size()==2&&std::get<1>(delivered.back())==0);
   B2LInput::poll(&s,&timer);assert(s.next==4&&timer.ms==20);
+ }
+ // Physical volume GPIOs are active-low, debounced, and sent as key 1/2.
+ {B2LInput s;keys.clear();auto *dat=(uint32_t*)(s.gpio+0x04);
+  *dat|=(1u<<3)|(1u<<4);
+  s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  *dat&=~(1u<<3);s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  assert(keys.size()==1&&keys[0]==std::make_pair(1,1));
+  *dat|=(1u<<3);s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  assert(keys.size()==2&&keys[1]==std::make_pair(1,0));
+  *dat&=~(1u<<4);s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
+  assert(keys.size()==3&&keys[2]==std::make_pair(2,1));
  }
  // Diagnostics expose scheduling gaps without changing GPIO debounce cadence.
  {B2LInput s;s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);tick+=75000;
