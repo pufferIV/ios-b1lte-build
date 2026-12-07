@@ -167,4 +167,4 @@ jobs:
           name: b2l-uefi-firmware
           path: project/out/uefi/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
