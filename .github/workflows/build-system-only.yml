@@ -23,10 +23,11 @@ jobs:
     timeout-minutes: 180
     env:
       B2L_BOARD: beyond2lte
-      S10_PORT: \${{ github.workspace }}/work
-      B2L_ROOT: \${{ github.workspace }}/project
-      PY_ENV: \${{ runner.temp }}/python
-      GH_TOKEN: \${{ github.token }}
+      S10_PORT: ${{ github.workspace }}/work
+      B2L_ROOT: ${{ github.workspace }}/project
+      PY_ENV: ${{ runner.temp }}/python
+      GH_TOKEN: ${{ github.token }}
+      EXTRAS_RELEASE: ${{ inputs.extras_release }}
 
     steps:
       - name: Checkout selected project branch
@@ -43,7 +44,7 @@ jobs:
 
       - name: Validate existing root header (4096 bytes only)
         env:
-          ROOT_HEADER_B64: \${{ inputs.root_header_b64 }}
+          ROOT_HEADER_B64: ${{ inputs.root_header_b64 }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -62,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           free_gib="$(df -g /System/Volumes/Data | awk 'NR==2{print $4}')"
-          echo "free disk: \${free_gib} GiB"
+          echo "free disk: ${free_gib} GiB"
           [ "$free_gib" -ge 25 ] || { echo "at least 25 GiB free disk space is required" >&2; exit 1; }
 
       - name: Build SYSTEM image only
@@ -72,9 +73,9 @@ jobs:
           test "$(stat -f %z project/out/system/b1l-system.img)" -eq 5976883200
 
       - name: Add optional extras to SYSTEM
-        if: \${{ inputs.extras_release != '' }}
+        if: ${{ inputs.extras_release != '' }}
         env:
-          EXTRAS_RELEASE: \${{ inputs.extras_release }}
+          EXTRAS_RELEASE: ${{ inputs.extras_release }}
         run: |
           set -euo pipefail
           bash project/tools/b1l/ci-system-extras.sh "$EXTRAS_RELEASE"
@@ -93,7 +94,7 @@ jobs:
             echo "userdata image built: no"
             echo "userdata partition written: no"
             echo "phone partitions written: none"
-            echo "extras release tags: \${EXTRAS_RELEASE:-none}"
+            echo "extras release tags: ${EXTRAS_RELEASE:-none}"
             cat project/out/dist-system-only/SHA256SUMS.txt
           } > project/out/dist-system-only/MANIFEST.txt
           cat project/out/dist-system-only/MANIFEST.txt
