@@ -1355,6 +1355,8 @@ static LCK_MTX_DECLARE(mali_job_lock, &mali_lock_group);
  */
 static int mali_wait_event;
 static uint32_t mali_nap_us = 50;       /* boot-arg mali_nap_us (10 to 1000) */
+static uint32_t mali_spin_us = 500;     /* busy-spin only while another job is queued; 0 disables */
+static bool mali_jobs_waiting(void);
 static LCK_MTX_DECLARE(mali_wait_lock, &mali_lock_group);
 
 static bool
@@ -1367,6 +1369,20 @@ wait_job(uint32_t at, uint32_t mask, uint32_t want, uint32_t ms)
 			return true;
 		}
 		delay(10);
+	}
+	/* When Panfrost has already queued the next pass, avoid a sleep/wakeup
+	 * between adjacent jobs. The spin is bounded and never used for an idle
+	 * queue; the ordinary nap path remains the fallback. */
+	if (mali_spin_us != 0 && mali_jobs_waiting()) {
+		uint64_t spin;
+		nanoseconds_to_absolutetime((uint64_t)mali_spin_us * NSEC_PER_USEC, &spin);
+		spin += mach_absolute_time();
+		while (mach_absolute_time() < spin) {
+			if ((rd(mali, at) & mask) == want) {
+				return true;
+			}
+			__builtin_arm_yield();
+		}
 	}
 	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
 	while (mach_absolute_time() < deadline) {
@@ -1769,6 +1785,18 @@ static unsigned mali_queue_head, mali_queue_count;
 static uint64_t mali_queued_seq, mali_done_seq;
 static bool mali_worker_started;
 static LCK_MTX_DECLARE(mali_queue_lock, &mali_lock_group);
+
+/* The worker leaves the running job in the queue until it completes, so
+ * count > 1 means at least one successor is ready to run. */
+static bool
+mali_jobs_waiting(void)
+{
+	bool waiting;
+	lck_mtx_lock(&mali_queue_lock);
+	waiting = mali_queue_count > 1;
+	lck_mtx_unlock(&mali_queue_lock);
+	return waiting;
+}
 
 /*
  * The last second, for the display's line (fps_log, MiniIOMobileFramebuffer.cpp): how long the GPU ran jobs, how many,
@@ -2231,6 +2259,9 @@ hakios_mali_init(void)
 	(void)PE_parse_boot_argn("mali_gov", &mali_gov, sizeof(mali_gov));
 	(void)PE_parse_boot_argn("mali_nap_us", &mali_nap_us, sizeof(mali_nap_us));
 	mali_nap_us = mali_nap_us < 10 ? 10 : mali_nap_us > 1000 ? 1000 : mali_nap_us;
+	(void)PE_parse_boot_argn("mali_spin_us", &mali_spin_us, sizeof(mali_spin_us));
+	mali_spin_us = mali_spin_us > 2000 ? 2000 : mali_spin_us;
+	say("mali: queued-job spin %u us (mali_spin_us=0 disables)\\n", mali_spin_us);
 	{
 		uint32_t on = 1;        /* B2L: on by default, b2l_mali=0 off */
 		(void)PE_parse_boot_argn("b2l_mali", &on, sizeof(on));
