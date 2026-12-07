@@ -151,6 +151,7 @@ static void b2l_zc_init(uint64_t panel);
 static bool b2l_zc_show(uint64_t phys, uint32_t bytesPerRow);
 static bool b2l_zc_active(void);
 bool HakiosMaliDrawn(B2LSurface *surface, uint64_t milliseconds);
+bool HakiosMaliDrawnBatch(B2LSurface **surfaces, uint32_t count, uint64_t milliseconds);
 
 /* B1L-0361 (brightness, step 2 of the brief: requests logged, nothing sent to the panel). As ios-pipa 0154 (MIT,
  * SweetFramebuffer.cpp): an AppleARMBacklight under AppleCLCD, backlight-control true, IODisplayParameters
@@ -458,14 +459,16 @@ AppleCLCD::swap(const uint8_t *rec)
 			continue;
 		}
 		ready[i] = b2l_surface_copy(ids[i]);
-		if (ready[i] != NULL && !HakiosMaliDrawn(ready[i], 100)) {
-			b2l_diag_record("B2L FB: swap %u deferred; Mali surface %u layer %u is not ready\n",
-			    get32(rec, 0x98), ids[i], i);
-			for (uint32_t j = 0; j < B2L_FB_LAYERS; j++) {
-				OSSafeReleaseNULL(ready[j]);
-			}
-			return;
+	}
+	/* The Mali queue is FIFO: one wait for the greatest sequence covers all
+	 * updated layers. A timeout defers the complete swap, preserving the last
+	 * fully rendered frame rather than exposing a partially updated image. */
+	if (!HakiosMaliDrawnBatch(ready, B2L_FB_LAYERS, 100)) {
+		b2l_diag_record("B2L FB: swap %u deferred; Mali layer batch is not ready\n", get32(rec, 0x98));
+		for (uint32_t j = 0; j < B2L_FB_LAYERS; j++) {
+			OSSafeReleaseNULL(ready[j]);
 		}
+		return;
 	}
 	int top = b2l_top_layer(mask, disabled, ids, B2L_FB_LAYERS);
 	bool covered = false;
