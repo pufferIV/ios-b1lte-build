@@ -2261,7 +2261,7 @@ hakios_mali_init(void)
 	mali_nap_us = mali_nap_us < 10 ? 10 : mali_nap_us > 1000 ? 1000 : mali_nap_us;
 	(void)PE_parse_boot_argn("mali_spin_us", &mali_spin_us, sizeof(mali_spin_us));
 	mali_spin_us = mali_spin_us > 2000 ? 2000 : mali_spin_us;
-	say("mali: queued-job spin %u us (mali_spin_us=0 disables)\\n", mali_spin_us);
+	say("mali: queued-job spin %u us (mali_spin_us=0 disables)\n", mali_spin_us);
 	{
 		uint32_t on = 1;        /* B2L: on by default, b2l_mali=0 off */
 		(void)PE_parse_boot_argn("b2l_mali", &on, sizeof(on));
