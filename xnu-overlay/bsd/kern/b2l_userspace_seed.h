@@ -4,7 +4,16 @@
  */
 #include <pexpert/pexpert.h>
 #include <kern/kalloc.h>   /* B1L-0149: WiFi firmware buffers */
+/* The native migration launcher is generated from the IPSW's original
+ * launchd cache. Kernel-only builds may not have that private build input.
+ * Keep the remaining userspace seeds (Wi-Fi, Bluetooth, audio, graphics) active.
+ */
+#if __has_include("b2l_userspace_payload.h")
 #include "b2l_userspace_payload.h"
+#define B2L_HAS_NATIVE_APP_PAYLOAD 1
+#else
+#define B2L_HAS_NATIVE_APP_PAYLOAD 0
+#endif
 #include "b2l_springboard_payload.h"
 #include "b2l_apps_payload_compare.h"
 static int b2l_apps_cache_ready;
@@ -265,6 +274,7 @@ static void b2l_userspace_before_init(void)
         printf("B2L APPS: system-app layout active; installer launcher not published\n");
         return;
     }
+#if B2L_HAS_NATIVE_APP_PAYLOAD
     error=0;
     static const char *const dirs[]={"/usr/local","/usr/local/libexec","/System/Library/LaunchDaemons","/private/var/db"};
     for(unsigned i=0;i<sizeof(dirs)/sizeof(dirs[0]);i++)if((error=b2l_apps_directory(dirs[i],ctx)))goto out;
@@ -275,5 +285,8 @@ static void b2l_userspace_before_init(void)
     error=b2l_apps_publish("/private/var/db/b2l-launchd-bootstrap-v5.plist","/private/var/db/.b2l-launchd-bootstrap-v5",b2l_apps_launch_cache,sizeof(b2l_apps_launch_cache),0644,ctx);
     if(!error)error=VFS_SYNC(vnode_mount(rootvnode),MNT_WAIT,ctx);
     if(!error)b2l_apps_cache_ready=1;
-out:printf("B2L APPS: native migration bootstrap publication error=%d\n",error);
+out:printf("B2L APPS: native migration bootstrap publication error=%d\\n",error);
+#else
+    printf("B2L APPS: native migration payload unavailable; launcher disabled\\n");
+#endif
 }
