@@ -179,7 +179,7 @@ void B2LInput::initializeTouch(){
  * (function 0xf), GPIO_ACTIVE_LOW, with no internal pull. Keep that mux: DAT
  * remains readable in EINT mode, while changing it to function 0 disconnects
  * the pin from the board's normal wake/input configuration. Only GPA0.3/4
- * are touched; GPA0.6 (Bixby/touch IRQ routing) is left unchanged. */
+ * are touched; GPA0.6 (Wink/Bixby key) is left unchanged. */
 static void b2l_input_configure_volume_pins(volatile uint8_t *gpio){
     volatile uint32_t *con=(volatile uint32_t *)(gpio+0x00);
     volatile uint32_t *pud=(volatile uint32_t *)(gpio+0x08);
