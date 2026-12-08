@@ -57,6 +57,13 @@ jobs:
           grep -q fVsyncNext project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
           grep -q wakeAtTime project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
 
+      - name: Select Xcode 26.5
+        run: |
+          sudo xcode-select --switch \
+            /Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
       - name: Run focused B2L input regression tests
         run: |
           set -euo pipefail
@@ -64,13 +71,6 @@ jobs:
           python3 project/tests/test-input-poll.py
           python3 project/tests/test-input-init.py
           python3 project/tests/test-input-transfer.py
-
-      - name: Select Xcode 26.5
-        run: |
-          sudo xcode-select --switch \
-            /Applications/Xcode_26.5.app/Contents/Developer
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Download and install KDK
         env:
