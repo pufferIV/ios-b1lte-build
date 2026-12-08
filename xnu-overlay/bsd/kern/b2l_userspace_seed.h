@@ -285,7 +285,7 @@ static void b2l_userspace_before_init(void)
     error=b2l_apps_publish("/private/var/db/b2l-launchd-bootstrap-v5.plist","/private/var/db/.b2l-launchd-bootstrap-v5",b2l_apps_launch_cache,sizeof(b2l_apps_launch_cache),0644,ctx);
     if(!error)error=VFS_SYNC(vnode_mount(rootvnode),MNT_WAIT,ctx);
     if(!error)b2l_apps_cache_ready=1;
-out:printf("B2L APPS: native migration bootstrap publication error=%d\\n",error);
+out:printf("B2L APPS: native migration bootstrap publication error=%d\n",error);
 #else
     printf("B2L APPS: native migration payload unavailable; launcher disabled\\n");
 #endif
