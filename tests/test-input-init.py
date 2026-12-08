@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'xnu-overlay/iokit/Kernel/arm/B2LInput.cpp').read_text()
-body=s[s.index('void B2LInput::initializeTouch()'):s.index('bool B2LInput::start(')]
+body=s[s.index('void B2LInput::initializeTouch()'):s.index('/* Exynos9820 ALIVE pinctrl')]
 pre=r'''
 #include <cassert>
 #include <cstdint>
