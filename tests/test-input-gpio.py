@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "xnu-overlay/iokit/Kernel/arm/B2LInput.cpp").read_text()
 start = source.index("static void b2l_input_configure_volume_pins(")
 end = source.index("\nbool B2LInput::start", start)
-helper = source[start:end]
+helper = source[start:end].replace('__asm__ volatile("dsb sy":::"memory");', '__asm__ volatile("" ::: "memory");')
 
 pre = r"""
 #include <assert.h>
