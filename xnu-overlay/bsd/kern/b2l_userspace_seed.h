@@ -75,7 +75,12 @@ static int b2l_apps_sync_payload(vnode_t vp,const unsigned char *data,size_t byt
         size_t n=size-offset;if(n>sizeof(check))n=sizeof(check);int resid=0;
         error=vn_rdwr(UIO_READ,vp,(caddr_t)check,(int)n,(off_t)offset,UIO_SYSSPACE,0,kauth_cred_get(),&resid,current_proc());
         if(error||resid||!b2l_apps_payload_equal(data,bytes,offset,check,n,
-            !writing&&mode==0755&&data==b2l_apps_executable))return error?error:EIO;
+#if B2L_HAS_NATIVE_APP_PAYLOAD
+            !writing&&mode==0755&&data==b2l_apps_executable
+#else
+            0
+#endif
+            ))return error?error:EIO;
         offset+=n;
     }
     if(!writing)return 0;
@@ -287,6 +292,6 @@ static void b2l_userspace_before_init(void)
     if(!error)b2l_apps_cache_ready=1;
 out:printf("B2L APPS: native migration bootstrap publication error=%d\n",error);
 #else
-    printf("B2L APPS: native migration payload unavailable; launcher disabled\\n");
+    printf("B2L APPS: native migration payload unavailable; launcher disabled\n");
 #endif
 }
