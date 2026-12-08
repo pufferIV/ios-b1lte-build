@@ -1,0 +1,38 @@
+B1L: keep the display tick on absolute 60 Hz deadlines so it no longer drifts against the panel.
+--- a/iokit/Kernel/arm/B2LFramebuffer.cpp
++++ b/iokit/Kernel/arm/B2LFramebuffer.cpp
+@@ -74,6 +74,8 @@
+ 	IOWorkLoop         *fWorkLoop;
+ 	IOTimerEventSource *fVsync;
+ 	uint64_t            fVsyncCount;
++	uint64_t            fVsyncNext;
++	uint64_t            fVsyncPeriod;
+ 
+ 	static void vsyncFired(OSObject *owner, IOTimerEventSource *sender);
+ 
+@@ -286,7 +288,9 @@
+ 		IOLog("B2L FB: no vsync timer\n");
+ 		return false;
+ 	}
+-	fVsync->setTimeoutUS(B2L_FB_VSYNC_US);
++	nanoseconds_to_absolutetime(16666667ull, &fVsyncPeriod);
++	fVsyncNext = mach_absolute_time() + fVsyncPeriod;
++	fVsync->wakeAtTime(fVsyncNext);
+ 
+ 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
+ 	setProperty("external", false);
+@@ -376,7 +380,13 @@
+ 		client->notify(B2L_FB_NOTIFY_VSYNC, values, 6);
+ 	}
+ 	IOLockUnlock(fb->fLock);
+-	sender->setTimeoutUS(B2L_FB_VSYNC_US);
++	uint64_t next = fb->fVsyncNext + fb->fVsyncPeriod;
++	if (next <= now) {
++		uint64_t late = (now - next) / fb->fVsyncPeriod + 1;
++		next += late * fb->fVsyncPeriod;
++	}
++	fb->fVsyncNext = next;
++	sender->wakeAtTime(next);
+ }
+ 
+ void
