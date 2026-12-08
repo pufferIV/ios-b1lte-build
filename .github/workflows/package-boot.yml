@@ -22,7 +22,7 @@ jobs:
       - name: Checkout project
         uses: actions/checkout@v4
         with:
-          ref: beyond2lte-port
+          ref: ${{ github.sha }}
           path: project
 
       - name: Install packaging dependencies

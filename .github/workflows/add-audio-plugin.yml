@@ -7,6 +7,7 @@ on:
         description: Existing SYSTEM release tag to preserve (must already contain the working Wi-Fi/BT extras)
         type: string
         required: true
+        default: system-extras-47632849914
 
 permissions:
   contents: write
@@ -22,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: beyond2lte-port
+          ref: ${{ github.sha }}
           path: project
 
       - name: Install zstd
@@ -58,7 +59,7 @@ jobs:
           set -euo pipefail
           image="project/out/system/b1l-system.img"
           mnt="$(hdiutil attach -plist -nobrowse -imagekey diskimage-class=CRawDiskImage "$image" |
-            grep -A1 '<key>mount-point</key>' | grep -o '<string>.*</string>' | sed 's/<[^>]*>//g' | head -1)"
+            python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); print(next((e["mount-point"] for e in p.get("system-entities", []) if e.get("mount-point")), ""))')"
           test -n "$mnt"
           trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || hdiutil detach -force "$mnt" >/dev/null 2>&1 || true' EXIT
           mkdir -p "$mnt/b2l-audio-v2"

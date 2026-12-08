@@ -175,19 +175,23 @@ void B2LInput::initializeTouch(){
         quiesce();
 }
 /* Exynos9820 ALIVE pinctrl: GPA0 CON/DAT/PUD are at 0x00/0x04/0x08.
- * This driver polls DAT, so configure the volume pins as GPIO inputs (fn 0),
- * not EINT (fn 0xf). Only GPA0.3/4 are changed; GPA0.6 (touch IRQ) is untouched. */
+ * The Samsung Exynos9820 device trees configure the physical side keys as EINT
+ * (function 0xf), GPIO_ACTIVE_LOW, with no internal pull. Keep that mux: DAT
+ * remains readable in EINT mode, while changing it to function 0 disconnects
+ * the pin from the board's normal wake/input configuration. Only GPA0.3/4
+ * are touched; GPA0.6 (Bixby/touch IRQ routing) is left unchanged. */
 static void b2l_input_configure_volume_pins(volatile uint8_t *gpio){
     volatile uint32_t *con=(volatile uint32_t *)(gpio+0x00);
     volatile uint32_t *pud=(volatile uint32_t *)(gpio+0x08);
-    const uint32_t conMask=(0xfu<<12)|(0xfu<<16); /* GPA0.3 and GPA0.4 */
-    const uint32_t pudMask=(0x3u<<6)|(0x3u<<8);
+    const uint32_t conMask=(0xfu<<12)|(0xfu<<16); /* GPA0.3 Volume+, GPA0.4 Volume- */
+    const uint32_t conEint=(0xfu<<12)|(0xfu<<16);
+    const uint32_t pudMask=(0x3u<<6)|(0x3u<<8); /* EXYNOS_PIN_PULL_NONE */
     uint32_t oldCon=*con,oldPud=*pud;
-    *con=oldCon&~conMask;
+    *con=(oldCon&~conMask)|conEint;
     *pud=oldPud&~pudMask;
     __asm__ volatile("dsb sy":::"memory");
-    b2l_diag_record("B2L INPUT GPIO: GPA0.3/4 CON=%08x->%08x PUD=%08x->%08x readback=%08x/%08x\n",
-        oldCon,*con,oldPud,*pud,*con,*pud);
+    b2l_diag_record("B2L INPUT GPIO: GPA0.3/4 EINT CON=%08x->%08x PUD=%08x->%08x DAT=%08x\n",
+        oldCon,*con,oldPud,*pud,*(volatile uint32_t *)(gpio+0x04));
 }
 bool B2LInput::start(IOService *provider){
     if(!IOService::start(provider))return false;
