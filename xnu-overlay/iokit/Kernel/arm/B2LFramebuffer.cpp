@@ -74,6 +74,8 @@ class AppleCLCD : public IOMobileFramebuffer {
 	IOWorkLoop         *fWorkLoop;
 	IOTimerEventSource *fVsync;
 	uint64_t            fVsyncCount;
+	uint64_t            fVsyncNext;
+	uint64_t            fVsyncPeriod;
 
 	static void vsyncFired(OSObject *owner, IOTimerEventSource *sender);
 
@@ -287,7 +289,9 @@ AppleCLCD::start(IOService *provider)
 		IOLog("B2L FB: no vsync timer\n");
 		return false;
 	}
-	fVsync->setTimeoutUS(B2L_FB_VSYNC_US);
+	nanoseconds_to_absolutetime(16666667ull, &fVsyncPeriod);
+	fVsyncNext = mach_absolute_time() + fVsyncPeriod;
+	fVsync->wakeAtTime(fVsyncNext);
 
 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
 	setProperty("external", false);
@@ -377,7 +381,13 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 		client->notify(B2L_FB_NOTIFY_VSYNC, values, 6);
 	}
 	IOLockUnlock(fb->fLock);
-	sender->setTimeoutUS(B2L_FB_VSYNC_US);
+	uint64_t next = fb->fVsyncNext + fb->fVsyncPeriod;
+	if (next <= now) {
+		uint64_t late = (now - next) / fb->fVsyncPeriod + 1;
+		next += late * fb->fVsyncPeriod;
+	}
+	fb->fVsyncNext = next;
+	sender->wakeAtTime(next);
 }
 
 void
