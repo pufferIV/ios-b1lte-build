@@ -16,8 +16,11 @@ static uint64_t tick=123;
 void b2l_diag_record(const char*,...){}
 struct Op {bool write;unsigned cmd;std::vector<uint8_t> bytes;bool ok;};
 struct B2LInput {
- unsigned initAttempts=0,timeoutUS=20000,quiesced=0;bool touch=false,initPending=false;
+ unsigned initAttempts=0,timeoutUS=20000,quiesced=0;
+ unsigned scanUsi=0,scanTried=0,scanAcks=0,scanFirst=0;
+ bool touch=false,initPending=false;
  uint64_t nextInitUS=0;bool timing=true;std::vector<Op> ops;unsigned next=0;
+ void dumpPins(){}
  uint32_t r(unsigned off){assert(off==0x60||off==0x64);return timing?1:0;}
  static uint64_t uptimeUS(){return tick;}
  void quiesce(){++quiesced;}
