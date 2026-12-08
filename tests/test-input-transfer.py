@@ -15,7 +15,7 @@ pre=r'''
 static uint64_t tick=1,ioCost=1,delayCost=1,delays=0;
 static void IODelay(unsigned us){tick+=us+delayCost;++delays;}
 struct B2LInput{
- unsigned timeoutUS=20000,resetCount=0,quiesceCount=0,failCount=0;
+ unsigned timeoutUS=20000,resetCount=0,quiesceCount=0,failCount=0,slave=0x48;
  uint64_t transferTimeUS=0,maxTransferUS=0,failedElapsed=0;
  unsigned failedBudget=0,failedAt=0;
  uint8_t lastCommand=0x60;
