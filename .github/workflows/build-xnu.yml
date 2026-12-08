@@ -57,6 +57,14 @@ jobs:
           grep -q fVsyncNext project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
           grep -q wakeAtTime project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
 
+      - name: Run focused B2L input regression tests
+        run: |
+          set -euo pipefail
+          python3 project/tests/test-input-gpio.py
+          python3 project/tests/test-input-poll.py
+          python3 project/tests/test-input-init.py
+          python3 project/tests/test-input-transfer.py
+
       - name: Select Xcode 26.5
         run: |
           sudo xcode-select --switch \
