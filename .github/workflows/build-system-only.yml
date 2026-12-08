@@ -25,7 +25,7 @@ jobs:
       B2L_BOARD: beyond2lte
       S10_PORT: ${{ github.workspace }}/work
       B2L_ROOT: ${{ github.workspace }}/project
-      PY_ENV: ${{ runner.temp }}/python
+      PY_ENV: ${{ github.workspace }}/.venv
       GH_TOKEN: ${{ github.token }}
       EXTRAS_RELEASE: ${{ inputs.extras_release }}
 
