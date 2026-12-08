@@ -36,17 +36,26 @@ jobs:
           test "$ACTUAL" = "$EXPECTED"
           test -f project/xnu/pexpert/pexpert/arm64/B2L.h
 
-      - name: Apply late board patches and register overlay sources
-        run: bash project/scripts/apply-late-patches.sh project/xnu
-
-      - name: Use the touch driver from the overlay
+      - name: Sync all B2L overlay sources into XNU
         run: |
           set -euo pipefail
-          cp project/xnu-overlay/iokit/Kernel/arm/B2LInput.cpp project/xnu/iokit/Kernel/arm/B2LInput.cpp
-          grep -q scanBus project/xnu/iokit/Kernel/arm/B2LInput.cpp
-          cp project/xnu-overlay/osfmk/arm64/b2l_prof.c project/xnu/osfmk/arm64/b2l_prof.c
-          grep -q b2l_prof project/xnu/osfmk/arm64/b2l_prof.c
-          grep -q 'PE_parse_boot_argn("b2l_prof"' project/xnu/osfmk/arm64/b2l_prof.c
+          # The overlay is the source of truth. Seven files have diverged from
+          # the pinned XNU branch, including the audio seed, Mali frame-pacing
+          # hotfix and framebuffer batch wait. Sync the complete overlay before
+          # applying late patches so patch 0114 lands on the current framebuffer.
+          rsync -a project/xnu-overlay/ project/xnu/
+          grep -q 'B2L INPUT GPIO: GPA0.3/4 EINT' project/xnu/iokit/Kernel/arm/B2LInput.cpp
+          grep -q 'mali_spin_us' project/xnu/bsd/dev/b2l_mali_core.c
+          grep -q 'b2l_audio_seed(ctx)' project/xnu/bsd/kern/b2l_userspace_seed.h
+          grep -q 'HakiosMaliDrawnBatch' project/xnu/iokit/Kernel/arm/B2LMaliService.cpp
+          grep -q 'HakiosMaliDrawnBatch' project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
+
+      - name: Apply late board patches and register overlay sources
+        run: |
+          set -euo pipefail
+          bash project/scripts/apply-late-patches.sh project/xnu
+          grep -q fVsyncNext project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
+          grep -q wakeAtTime project/xnu/iokit/Kernel/arm/B2LFramebuffer.cpp
 
       - name: Select Xcode 26.5
         run: |
