@@ -9,6 +9,10 @@ source = (root / "xnu-overlay/iokit/Kernel/arm/B2LInput.cpp").read_text()
 start = source.index("static void b2l_input_configure_volume_pins(")
 end = source.index("\nbool B2LInput::start", start)
 helper = source[start:end].replace('__asm__ volatile("dsb sy":::"memory");', '__asm__ volatile("" ::: "memory");')
+assert "const unsigned masks[4]={1u<<4,1u<<3,1u<<4,1u<<6};" in source
+hid = (root / "xnu-overlay/iokit/Kernel/arm/hid/B2LHID.cpp").read_text()
+assert "kHIDUsage_Csmr_VolumeIncrement" in hid
+assert "kHIDUsage_Csmr_VolumeDecrement" in hid
 
 pre = r"""
 #include <assert.h>
