@@ -43,7 +43,7 @@ jobs:
           # the pinned XNU branch, including the userspace bootstrap, Mali
           # frame-pacing hotfix and framebuffer batch wait. Sync it before
           # applying late patches so patch 0114 lands on the current framebuffer.
-          rsync -a project/xnu-overlay/ project/xnu/
+          rsync -a --checksum project/xnu-overlay/ project/xnu/
           grep -q 'B2L INPUT GPIO: GPA0.3/4 EINT' project/xnu/iokit/Kernel/arm/B2LInput.cpp
           grep -q 'mali_spin_us' project/xnu/bsd/dev/b2l_mali_core.c
           grep -q 'b2l_audio_seed(ctx)' project/xnu/bsd/kern/b2l_userspace_seed.h
