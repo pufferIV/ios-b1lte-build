@@ -57,6 +57,8 @@ enum {
 #define B2L_FB_NOTIFY_TYPES           8
 #define B2L_FB_NOTIFY_VSYNC           5
 #define B2L_FB_VSYNC_US               16667
+/* Leave time for the rest of a 60 Hz frame; never stall backboardd for 100 ms. */
+#define B2L_FB_GPU_WAIT_MS             12
 #define B2L_FB_DOT_PITCH              522     /* S10+ panel; geometry still comes from GOP */
 #define B2L_FB_FORMAT_BGRA            0x42475241
 
