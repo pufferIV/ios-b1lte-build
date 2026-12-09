@@ -465,8 +465,13 @@ AppleCLCD::swap(const uint8_t *rec)
 	/* The Mali queue is FIFO: one wait for the greatest sequence covers all
 	 * updated layers. A timeout defers the complete swap, preserving the last
 	 * fully rendered frame rather than exposing a partially updated image. */
-	if (!HakiosMaliDrawnBatch(ready, B2L_FB_LAYERS, 100)) {
-		b2l_diag_record("B2L FB: swap %u deferred; Mali layer batch is not ready\n", get32(rec, 0x98));
+	if (!HakiosMaliDrawnBatch(ready, B2L_FB_LAYERS, B2L_FB_GPU_WAIT_MS)) {
+		static uint32_t deferred;
+		uint32_t n = __atomic_add_fetch(&deferred, 1, __ATOMIC_RELAXED);
+		if (n <= 8 || (n & 63u) == 0) {
+			b2l_diag_record("B2L FB: swap %u deferred; Mali layer batch exceeded %u ms (count %u)\n",
+			    get32(rec, 0x98), B2L_FB_GPU_WAIT_MS, n);
+		}
 		for (uint32_t j = 0; j < B2L_FB_LAYERS; j++) {
 			OSSafeReleaseNULL(ready[j]);
 		}
