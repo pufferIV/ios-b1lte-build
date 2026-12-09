@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           image="project/out/system/b1l-system.img"
           mnt="$(hdiutil attach -plist -nobrowse -imagekey diskimage-class=CRawDiskImage "$image" |
-            python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); print(next((e["mount-point"] for e in p.get("system-entities", []) if e.get("mount-point")), ""))')"
+            python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); print(next((e["mount-point"] for e in p.get("system-entities", []) if e.get("mount-point")), ""))')"
           test -n "$mnt"
           trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || hdiutil detach -force "$mnt" >/dev/null 2>&1 || true' EXIT
           mkdir -p "$mnt/b2l-audio-v2"
