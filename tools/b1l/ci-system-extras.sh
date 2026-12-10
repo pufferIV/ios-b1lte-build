@@ -18,7 +18,7 @@ for tag in $tags; do
 done
 
 mnt=$(hdiutil attach -plist -nobrowse -imagekey diskimage-class=CRawDiskImage "$image" |
-  grep -A1 '<key>mount-point</key>' | grep -o '<string>.*</string>' | sed 's/<[^>]*>//g' | head -1)
+  python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); print(next((e["mount-point"] for e in p.get("system-entities", []) if e.get("mount-point")), ""))')
 [[ -n "$mnt" ]] || { echo "attach failed" >&2; exit 1; }
 trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || hdiutil detach -force "$mnt" >/dev/null 2>&1 || true' EXIT
 mdutil -i off "$mnt" >/dev/null 2>&1 || true
