@@ -270,3 +270,13 @@ The 7 December S10+ log measured 25,078 Mali submissions and 539 displayed swaps
 This does not merge Metal render passes or reduce the number of Panfrost submissions. The current S10+ tree publishes the B2LMetalv168 accelerator but does not contain its command-buffer implementation source. The S20 reference's Redwood Metal driver explicitly defers draws and submits/fences once per command buffer; that is the right architectural direction to investigate, but its iOS 16 / Exynos 990 implementation cannot be copied wholesale to the iOS 26 / Exynos 9820 port.
 
 Validation status: source review only. No XNU build, device test, GitHub Actions run or flash has been performed for this hotfix.
+
+
+## S10+ Liquid Glass flicker follow-up (2026-12-10; source changes, not yet device-tested)
+
+- **Framebuffer alpha composition:** the CPU fallback in `B2LBlit.h` previously copied BGRA layers in order without blending. CoreAnimation IOSurface BGRA is premultiplied; translucent layers (notably glass) must use source-over composition. The fallback now blends partial-alpha pixels, skips alpha-zero pixels, and keeps opaque rows on the bulk `memmove` path. Regression coverage exercises both the helper and the real `AppleCLCD::swap` fixture.
+- **Panfrost BO reuse:** adapted Jesvi-iOS's 30-second idle-buffer retention to B2L's existing 160 MB BO-cache ceiling. This targets allocation/mapping churn between CoreAnimation animation bursts; it does not raise the memory ceiling.
+- **S20 comparison:** Jesvi-iOS targets iOS 16.5 / Exynos 990 / Mali-G77, while this port targets iOS 26 / Exynos 9820 / Mali-G76. Its 30-second BO retention and record-then-commit Metal command-buffer architecture are useful references; its ACPM DVFS addresses, regulator protocol, panel modes and 800 MHz GPU table are not portable as-is.
+- **Overclock:** B2L's Mali source still leaves PLL and ACPM voltage control disabled and has no working ACPM/TMU integration. No overclock or higher PLL step is enabled until the Exynos 9820 rail voltage and thermal path are verified.
+- **Build path:** XNU changes are covered by `test-blit-alpha.py`, `test_blit_scaled.py` and `test_framebuffer_swap.py`. Mesa cache retention is applied by `userspace/mesa/air-b2l/apply.py` and requires a fresh GPU extras build. `add-gpu-extras.yml` can merge that release into the existing SYSTEM image without rebuilding USERDATA.
+- **Status:** source changes only. No XNU/GPU build, device validation or flash has been performed. The next larger architectural task is to bring the S20-style deferred Metal draw/one-submit-per-command-buffer model into the S10 iOS 26 plugin, whose current source is not fully present in this repository.
