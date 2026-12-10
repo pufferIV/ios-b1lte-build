@@ -2871,6 +2871,21 @@ if 'B1L-0305' not in u:
     open(q, 'w').write(u)
 print('air-b2l: BO cache capped at 160 MB')
 
+# B1L-0373: keep idle BOs for 30 s, as Jesvi-iOS's Exynos 990 port does, while
+# retaining this port's already measured 160 MB cache ceiling. CoreAnimation
+# creates render targets in bursts; a 2 s timeout can empty the cache between
+# animation bursts and force fresh GPU allocations/mappings during Liquid Glass.
+q = sys.argv[1] + '/../../gallium/drivers/panfrost/pan_bo.c'
+u = open(q).read()
+if 'B1L-0373' not in u:
+    old = 'time.tv_sec - entry->last_used <= 2'
+    if u.count(old) != 1:
+        sys.exit('air-b2l: pan_bo.c idle timeout is not as expected (B1L-0373)')
+    u = u.replace(old, 'time.tv_sec - entry->last_used <= 30   /* B2L (B1L-0373): retain across UI bursts */')
+    open(q, 'w').write(u)
+print('air-b2l: cached BOs retained up to 30 s within the existing 160 MB cap')
+
+
 # B1L-0306: a buffer keeps its processor mapping while it sits in panfrost's BO cache; it is unmapped only when it is
 # really freed (panfrost_bo_free). Before, every trip through the cache unmapped it (IOConnectUnmapMemory64: pmap_remove
 # of wired pages, the first kernel cost of backboardd after the thread switches in 0304's call chains) and mapped it again
