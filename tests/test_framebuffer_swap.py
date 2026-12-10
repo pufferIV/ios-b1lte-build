@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'xnu-overlay/iokit/Kernel/arm/B2LFramebuffer.cpp').read_text()
-get=s[s.index('static uint32_t\nget32('):s.index('\nbool\nIOMobileFramebufferUserClient::initWithTask')]
+get=s[s.index('static uint32_t\nget32('):s.index('\n/* B1L-0095: B2LPerf.h */')]
 code=r'''
 #include <cassert>
 #include <cstdint>
@@ -46,9 +46,6 @@ static void b2l_diag_record(const char*,...){}
 static void IOLog(const char*,...){}
 static void IOLockLock(void*){++locks;}
 static void IOLockUnlock(void*){assert(locks);--locks;}
-static void b2l_early_gui_present(){++shown;}
-static void IOLog(const char*,...){}
-static void b2l_diag_record(const char*,...){}
 class AppleCLCD {
  public:
  uintptr_t fPixels;uint64_t fPhys=0;uint32_t fWidth=4,fHeight=3,fRowBytes=20;
