@@ -48,6 +48,30 @@ static inline int b2l_blit(void *dst,uint64_t dbytes,uint32_t dw,uint32_t dh,uin
     return 1;
 }
 
+/* A full-screen BGRA surface is eligible for direct DECON scanout only when every
+ * pixel is opaque. Geometry alone is not enough: a translucent Liquid Glass layer
+ * must be blended with the layers underneath it. */
+static inline int b2l_opaque_bgra(const void *src,uint64_t sbytes,uint32_t sw,uint32_t sh,
+    uint32_t ss,uint32_t soff)
+{
+    if(!src||!sw||!sh||sw>16384||sh>16384||ss<sw*4||ss>65536)return 0;
+    uint64_t end=(uint64_t)soff+((uint64_t)sh-1)*ss+(uint64_t)sw*4;
+    if(end>sbytes)return 0;
+    const uint8_t *base=(const uint8_t*)src+soff;
+    const uint64_t alpha=0xff000000ff000000ULL;
+    for(uint32_t y=0;y<sh;++y){
+        const uint8_t *p=base+(uint64_t)y*ss;
+        uint32_t x=0;
+        for(;x+1<sw;x+=2){
+            uint64_t pair;
+            memcpy(&pair,p+(uint64_t)x*4,sizeof(pair));
+            if((pair&alpha)!=alpha)return 0;
+        }
+        if(x<sw&&p[(uint64_t)x*4+3]!=255)return 0;
+    }
+    return 1;
+}
+
 /* B1L-0348: layers are composed in order with premultiplied BGRA source-over. An opaque top layer covering the
  * panel can still be presented directly. Returns that last layer (-1: none): updated, not disabled, with a surface. */
 static inline int b2l_top_layer(uint32_t updated,uint32_t disabled,const uint32_t *ids,uint32_t count)
