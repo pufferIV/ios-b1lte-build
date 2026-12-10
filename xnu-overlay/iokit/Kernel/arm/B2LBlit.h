@@ -43,8 +43,8 @@ static inline int b2l_blit(void *dst,uint64_t dbytes,uint32_t dw,uint32_t dh,uin
     return 1;
 }
 
-/* B1L-0348: the layers are copied in order without blending, so the last one shown is all that is seen when it covers
- * the panel. Returns that last layer (-1: none): updated, not disabled, with a surface. */
+/* B1L-0348: layers are composed in order with premultiplied BGRA source-over. An opaque top layer covering the
+ * panel can still be presented directly. Returns that last layer (-1: none): updated, not disabled, with a surface. */
 static inline int b2l_top_layer(uint32_t updated,uint32_t disabled,const uint32_t *ids,uint32_t count)
 {
     for(int i=(int)count-1;i>=0;--i)
