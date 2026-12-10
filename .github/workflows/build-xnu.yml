@@ -72,6 +72,9 @@ jobs:
           python3 project/tests/test-input-init.py
           python3 project/tests/test-input-transfer.py
           python3 project/tests/test-frame-pacing.py
+          python3 project/tests/test-blit-alpha.py
+          python3 project/tests/test_blit_scaled.py
+          python3 project/tests/test_framebuffer_swap.py
 
       - name: Download and install KDK
         env:
