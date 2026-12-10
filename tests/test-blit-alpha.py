@@ -18,6 +18,11 @@ static void expect(const uint8_t *p,uint8_t b,uint8_t g,uint8_t r,uint8_t a){
 }
 int main(){
     uint8_t src[8],dst[8];
+    pixel(src,1,2,3,255);pixel(src+4,4,5,6,255);
+    assert(b2l_opaque_bgra(src,sizeof(src),2,1,8,0));
+    pixel(src+4,4,5,6,128);
+    assert(!b2l_opaque_bgra(src,sizeof(src),2,1,8,0));
+    assert(!b2l_opaque_bgra(src,7,2,1,8,0));
     pixel(src,64,32,0,128);       // premultiplied half-alpha blue/green
     pixel(src+4,200,100,50,0);    // transparent: must not expose RGB garbage
     pixel(dst,20,40,60,255);
