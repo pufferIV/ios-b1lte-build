@@ -485,7 +485,9 @@ AppleCLCD::swap(const uint8_t *rec)
 		uint64_t phys = last == fSurface ? fPhys : last->scanoutPhys;
 
 		covered = last->pixelFormat == B2L_FB_FORMAT_BGRA && last->bytesPerElement == 4 &&
-		    last->elementWidth == 1 && last->elementHeight == 1 &&   /* (what the copy below takes) */
+		    last->elementWidth == 1 && last->elementHeight == 1 && last->memory != NULL &&
+		    b2l_opaque_bgra((const void *)last->kernelAddress(), last->memory->getLength(),
+			last->width, last->height, last->bytesPerRow, last->offset) &&
 		    b2l_covers(fWidth, fHeight, fRowBytes, last->width, last->height, last->bytesPerRow,
 		    (int32_t)get32(a, 0), (int32_t)get32(a, 4), (int32_t)get32(b, 0), (int32_t)get32(b, 4),
 		    (int32_t)get32(b, 8), (int32_t)get32(b, 12));
