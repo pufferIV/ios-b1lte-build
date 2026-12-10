@@ -411,8 +411,8 @@ get32(const uint8_t *p, uint32_t off)
 
 static uint32_t b2l_fb_swaps_logged;
 
-/* Copy each enabled layer's surface into the panel memory, scaling the
- * logical canvas to the panel when a smaller logical size is selected. */
+/* Composite each enabled layer's premultiplied BGRA surface into scan-out,
+ * scaling the logical canvas to the panel when a smaller logical size is selected. */
 void
 AppleCLCD::swap(const uint8_t *rec)
 {
