@@ -1,0 +1,92 @@
+name: Add updated GPU libraries to existing SYSTEM
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_release:
+        description: Existing SYSTEM release to preserve (including audio and Wi-Fi/BT)
+        type: string
+        required: true
+        default: system-audio-48338393911
+      gpu_release:
+        description: GPU extras release tag produced by Build GPU libraries
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  system:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      BASE_RELEASE: ${{ inputs.base_release }}
+      GPU_RELEASE: ${{ inputs.gpu_release }}
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: project
+
+      - name: Install zstd
+        run: brew install zstd
+
+      - name: Download and verify existing SYSTEM
+        run: |
+          set -euo pipefail
+          mkdir -p dl project/out/system
+          gh release download "$BASE_RELEASE" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'system.img.zst' --pattern 'SHA256SUMS-raw.txt' --dir dl
+          expected="$(awk '$2=="system.img"{print $1}' dl/SHA256SUMS-raw.txt)"
+          test -n "$expected"
+          zstd -d -q -f dl/system.img.zst -o project/out/system/b1l-system.img
+          actual="$(shasum -a 256 project/out/system/b1l-system.img | awk '{print $1}')"
+          echo "Base SYSTEM SHA256: $actual"
+          test "$actual" = "$expected"
+          test "$(stat -f %z project/out/system/b1l-system.img)" -eq 5976883200
+
+      - name: Add GPU libraries without rebuilding SYSTEM or USERDATA
+        env:
+          B2L_ROOT: ${{ github.workspace }}/project
+        run: |
+          set -euo pipefail
+          bash project/tools/b1l/ci-system-extras.sh "$GPU_RELEASE"
+          test -s project/out/system/b1l-system.img
+
+      - name: Compress and publish updated SYSTEM
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zstd -T0 -3 -q -o dist/system.img.zst project/out/system/b1l-system.img
+          shasum -a 256 project/out/system/b1l-system.img | \
+            sed 's|project/out/system/b1l-system.img|system.img|' > dist/SHA256SUMS-raw.txt
+          {
+            echo "base SYSTEM release: $BASE_RELEASE"
+            echo "GPU extras release: $GPU_RELEASE"
+            echo "updated: b2l-gl-v9, b2l-gl-v14, b2l-metal-v5, b2l-metal-v168"
+            echo "existing SYSTEM contents retained"
+            echo "USERDATA rebuilt: no"
+            echo "USERDATA partition modified: no"
+            echo "device flashed: no"
+            cat dist/SHA256SUMS-raw.txt
+          } > dist/MANIFEST.txt
+          tag="system-gpu-$GITHUB_RUN_ID"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "SYSTEM with updated GPU libraries, run $GITHUB_RUN_ID" \
+            --notes "GPU libraries updated in the existing SYSTEM image. No USERDATA rebuild and no device flash."
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+          echo "Published $tag"
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2l-system-gpu-logs
+          path: project/out/system/*.json
+          if-no-files-found: ignore
+          retention-days: 7
