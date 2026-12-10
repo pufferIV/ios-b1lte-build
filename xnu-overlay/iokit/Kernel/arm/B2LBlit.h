@@ -23,7 +23,7 @@ static inline int b2l_blit(void *dst,uint64_t dbytes,uint32_t dw,uint32_t dh,uin
     uint64_t end_d=((uint64_t)dy+h-1)*ds+((uint64_t)dx+w)*4;
     if(end_s>sbytes||end_d>dbytes)return 0;
     /* Re-presenting the exact same allocation is already correct. */
-    if(dst==src && soff==0 && sx==dx && sy==dy)return 1;
+    if(dst==src && soff==0 && ds==ss && sx==dx && sy==dy)return 1;
     /* IOSurface BGRA from CoreAnimation is premultiplied. Glass and other
      * translucent layers must be composited over the existing frame, not
      * copied over it (which exposes their transparent pixels as flashes).
