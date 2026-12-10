@@ -93,6 +93,24 @@ int main(){
  assert(b2l_fb_last_mask==15&&b2l_fb_last_disabled==0&&b2l_fb_last_id==4);
  b2l_fb_progress(600); // diagnostics leave scanout, masks and references unchanged
  check(4);
+
+ // A translucent BGRA layer (the Liquid Glass case) must blend over the
+ // previous opaque layer instead of replacing its transparent pixels.
+ memset(client,0,sizeof(client));memset(panel,0xa5,sizeof(panel));
+ for(unsigned y=0;y<3;++y)for(unsigned x=0;x<4;++x){
+   uint32_t base=0xff3c2814u;       // BGRA: 20,40,60,255
+   uint32_t glass=0x80002040u;      // BGRA premultiplied: 64,32,0,128
+   memcpy(surfaces[1].data+8+y*24+x*4,&base,4);
+   memcpy(surfaces[2].data+8+y*24+x*4,&glass,4);
+ }
+ layer(client,0,1);layer(client,1,2);put(client,0x164,3);
+ fb.swap(client+0x18);
+ for(unsigned y=0;y<3;++y)for(unsigned x=0;x<4;++x){
+   const uint8_t *p=panel+4+y*20+x*4;
+   assert(p[0]==74&&p[1]==52&&p[2]==30&&p[3]==255);
+ }
+ for(unsigned i=1;i<=4;++i)assert(surfaces[i].refs==0);
+ assert(locks==0);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='b2l-fb-swap-') as tmp:
