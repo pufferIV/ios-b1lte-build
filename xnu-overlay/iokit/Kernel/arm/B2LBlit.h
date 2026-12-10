@@ -22,14 +22,19 @@ static inline int b2l_blit(void *dst,uint64_t dbytes,uint32_t dw,uint32_t dh,uin
     uint64_t end_s=(uint64_t)soff+((uint64_t)sy+h-1)*ss+((uint64_t)sx+w)*4;
     uint64_t end_d=((uint64_t)dy+h-1)*ds+((uint64_t)dx+w)*4;
     if(end_s>sbytes||end_d>dbytes)return 0;
+    /* Re-presenting the exact same allocation is already correct. */
+    if(dst==src && soff==0 && sx==dx && sy==dy)return 1;
     /* IOSurface BGRA from CoreAnimation is premultiplied. Glass and other
      * translucent layers must be composited over the existing frame, not
      * copied over it (which exposes their transparent pixels as flashes).
-     * Opaque pixels keep the memcpy fast path. */
+     * Opaque rows retain the original bulk memmove path. */
     for(uint32_t y=0;y<h;++y){
         uint8_t *d=(uint8_t*)dst+((uint64_t)dy+y)*ds+(uint64_t)dx*4;
         const uint8_t *p=(const uint8_t*)src+soff+((uint64_t)sy+y)*ss+(uint64_t)sx*4;
-        for(uint32_t x=0;x<w;++x,d+=4,p+=4){
+        uint32_t x=0;
+        for(;x<w && p[(uint64_t)x*4+3]==255;++x){}
+        if(x==w){memmove(d,p,(size_t)w*4);continue;}
+        for(x=0;x<w;++x,d+=4,p+=4){
             uint32_t a=p[3];
             if(a==255){memcpy(d,p,4);continue;}
             if(a==0)continue;
