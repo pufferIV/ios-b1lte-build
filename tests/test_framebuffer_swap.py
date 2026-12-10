@@ -117,4 +117,4 @@ with tempfile.TemporaryDirectory(prefix='b2l-fb-swap-') as tmp:
  tmp=Path(tmp);src=tmp/'check.cpp';src.write_text(code);binary=tmp/'check'
  subprocess.run(['clang++','-std=c++17','-g','-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I',str(root/'xnu-overlay/iokit/Kernel/arm'),str(src),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True)
-print('PASS: native client-relative swap fixture reaches actual CPU blit; disable masks, padded rows, bounds and surface releases (ASan/UBSan)')
+print('PASS: native SwapEnd, alpha-composited Liquid Glass layers, opaque-only direct scanout, masks, bounds and surface releases (ASan/UBSan)')
