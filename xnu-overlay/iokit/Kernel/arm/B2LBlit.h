@@ -22,10 +22,24 @@ static inline int b2l_blit(void *dst,uint64_t dbytes,uint32_t dw,uint32_t dh,uin
     uint64_t end_s=(uint64_t)soff+((uint64_t)sy+h-1)*ss+((uint64_t)sx+w)*4;
     uint64_t end_d=((uint64_t)dy+h-1)*ds+((uint64_t)dx+w)*4;
     if(end_s>sbytes||end_d>dbytes)return 0;
-    /* memmove tolerates the default scanout surface being re-presented. */
-    for(uint32_t y=0;y<h;++y)
-        memmove((uint8_t*)dst+((uint64_t)dy+y)*ds+(uint64_t)dx*4,
-                (const uint8_t*)src+soff+((uint64_t)sy+y)*ss+(uint64_t)sx*4,(size_t)w*4);
+    /* IOSurface BGRA from CoreAnimation is premultiplied. Glass and other
+     * translucent layers must be composited over the existing frame, not
+     * copied over it (which exposes their transparent pixels as flashes).
+     * Opaque pixels keep the memcpy fast path. */
+    for(uint32_t y=0;y<h;++y){
+        uint8_t *d=(uint8_t*)dst+((uint64_t)dy+y)*ds+(uint64_t)dx*4;
+        const uint8_t *p=(const uint8_t*)src+soff+((uint64_t)sy+y)*ss+(uint64_t)sx*4;
+        for(uint32_t x=0;x<w;++x,d+=4,p+=4){
+            uint32_t a=p[3];
+            if(a==255){memcpy(d,p,4);continue;}
+            if(a==0)continue;
+            uint32_t inv=255-a;
+            d[0]=(uint8_t)(p[0]+((uint32_t)d[0]*inv+127)/255);
+            d[1]=(uint8_t)(p[1]+((uint32_t)d[1]*inv+127)/255);
+            d[2]=(uint8_t)(p[2]+((uint32_t)d[2]*inv+127)/255);
+            d[3]=(uint8_t)(a+((uint32_t)d[3]*inv+127)/255);
+        }
+    }
     return 1;
 }
 
@@ -89,7 +103,18 @@ static inline int b2l_blit_scaled(void *dst,uint64_t dbytes,uint32_t dw,uint32_t
         uint32_t lx=(uint32_t)(acc/dw),rem=(uint32_t)(acc%dw);
         for(uint32_t px=px0;px<px1;++px){
             uint32_t c=lx<(uint32_t)dx?(uint32_t)dx:(lx>(uint32_t)dx+w-1?(uint32_t)dx+w-1:lx);
-            out[px-px0]=in[(uint32_t)sx+c-(uint32_t)dx];
+            const uint32_t *pixel=&in[(uint32_t)sx+c-(uint32_t)dx];
+            uint8_t *target=(uint8_t *)&out[px-px0];
+            const uint8_t *source=(const uint8_t *)pixel;
+            uint32_t a=source[3];
+            if(a==255)memcpy(target,source,4);
+            else if(a!=0){
+                uint32_t inv=255-a;
+                target[0]=(uint8_t)(source[0]+((uint32_t)target[0]*inv+127)/255);
+                target[1]=(uint8_t)(source[1]+((uint32_t)target[1]*inv+127)/255);
+                target[2]=(uint8_t)(source[2]+((uint32_t)target[2]*inv+127)/255);
+                target[3]=(uint8_t)(a+((uint32_t)target[3]*inv+127)/255);
+            }
             rem+=lw;
             while(rem>=dw){rem-=dw;++lx;}
         }
