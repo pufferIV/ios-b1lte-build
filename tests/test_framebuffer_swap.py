@@ -14,13 +14,20 @@ code=r'''
 #include "B2LBlit.h"
 #define B2L_FB_LAYERS 4
 #define B2L_FB_FORMAT_BGRA 0x42475241
+#define B2L_FB_GPU_WAIT_MS 12
+#define B2L_PERF_KINDS 8
+#define B2L_CALL_KINDS 3
+#define B2L_PERF_BLIT 1
+#define NSEC_PER_SEC 1000000000ULL
 struct Memory {uint64_t length;uint64_t getLength(){return length;}};
 struct B2LSurface {
  uint32_t width=4,height=3,bytesPerRow=24,offset=8,pixelFormat=B2L_FB_FORMAT_BGRA;
  uint32_t bytesPerElement=4,elementWidth=1,elementHeight=1;
+ uint64_t scanoutPhys=0;
  uint8_t data[80]{};Memory backing{80};Memory *memory=&backing;int refs=0;
  uintptr_t kernelAddress(){return (uintptr_t)data;}
  void release(){--refs;}
+ void cpuUsed(){}
 };
 static B2LSurface surfaces[5];
 static B2LSurface *b2l_surface_copy(uint32_t id){
@@ -28,6 +35,15 @@ static B2LSurface *b2l_surface_copy(uint32_t id){
 }
 #define OSSafeReleaseNULL(p) do{if(p){p->release();p=nullptr;}}while(0)
 static unsigned locks,shown;
+static uint64_t mach_absolute_time(){static uint64_t t=1000;return ++t;}
+static void absolutetime_to_nanoseconds(uint64_t v,uint64_t *out){*out=v;}
+static void b2l_perf_note(int,uint64_t,uint64_t){}
+static void b2l_perf_call(int,uint32_t,uint64_t){}
+static bool b2l_zc_show(uint64_t,uint32_t){return false;}
+static bool HakiosMaliDrawnBatch(B2LSurface **,uint32_t,uint64_t){return true;}
+static void b2l_early_gui_present(){++shown;}
+static void b2l_diag_record(const char*,...){}
+static void IOLog(const char*,...){}
 static void IOLockLock(void*){++locks;}
 static void IOLockUnlock(void*){assert(locks);--locks;}
 static void b2l_early_gui_present(){++shown;}
@@ -35,7 +51,8 @@ static void IOLog(const char*,...){}
 static void b2l_diag_record(const char*,...){}
 class AppleCLCD {
  public:
- uintptr_t fPixels;uint32_t fWidth=4,fHeight=3,fRowBytes=20;
+ uintptr_t fPixels;uint64_t fPhys=0;uint32_t fWidth=4,fHeight=3,fRowBytes=20;
+ uint32_t fLogicalW=4,fLogicalH=3;bool fScaled=false;
  B2LSurface *fSurface=nullptr;void *fLock=nullptr;bool fConsolePaused=false;
  void swap(const uint8_t*);
 };
