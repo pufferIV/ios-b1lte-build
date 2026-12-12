@@ -31,7 +31,7 @@ jobs:
           path: project
 
       - name: Install zstd
-        run: brew install zstd
+        run: command -v zstd >/dev/null || HOMEBREW_NO_INSTALL_UPGRADE=1 brew install zstd
 
       - name: Download and rebuild the SYSTEM image
         env:
