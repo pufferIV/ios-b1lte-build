@@ -816,12 +816,8 @@ b2l_zc_show(uint64_t phys, uint32_t bytesPerRow)
 		__asm__ volatile("dsb sy" ::: "memory");
 		b2l_zc_decon[B2L_DECON_UPDATE_REQ] = b2l_zc_decon[B2L_DECON_UPDATE_REQ] | B2L_DECON_UPDATE_BITS;
 		__asm__ volatile("dsb sy" ::: "memory");
-		if (b2l_zc_flips < 8) {
-			for (int i = 0; ((req = b2l_zc_decon[B2L_DECON_UPDATE_REQ]) & B2L_DECON_UPDATE_BITS) != 0 && i < 50; i++) {
-				IOSleep(1);
-			}
-		} else {
-			req = 0;   /* taken or not, it is the next flip that will wait for it */
+		for (int i = 0; ((req = b2l_zc_decon[B2L_DECON_UPDATE_REQ]) & B2L_DECON_UPDATE_BITS) != 0 && i < 50; i++) {
+			IOSleep(1);
 		}
 	}
 	if (b2l_zc_flips < 8 || (req & B2L_DECON_UPDATE_BITS) != 0) {
