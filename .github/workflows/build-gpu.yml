@@ -41,9 +41,10 @@ jobs:
         run: |
           set -euxo pipefail
           brew install ninja pkgconf bison || true
-          python3 -m pip install --break-system-packages --user meson || python3 -m pip install --user meson
-          export PATH="$HOME/Library/Python/$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')/bin:$PATH"
-          echo "$HOME/Library/Python/$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')/bin" >> "$GITHUB_PATH"
+          python3 -m venv "$HOME/mesonvenv"
+          "$HOME/mesonvenv/bin/pip" -q install meson
+          export PATH="$HOME/mesonvenv/bin:$PATH"
+          echo "$HOME/mesonvenv/bin" >> "$GITHUB_PATH"
           command -v meson ninja pkgconf flex
           test -x "$(brew --prefix bison)/bin/bison"
           python3 --version
