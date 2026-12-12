@@ -151,6 +151,73 @@ OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
 /* B1L-0096: the zero-copy display, below */
 static void b2l_zc_init(uint64_t panel);
 static bool b2l_zc_show(uint64_t phys, uint32_t bytesPerRow);
+
+#define B2L_RING_BAND_ROWS 32
+#define B2L_RING_BANDS 256
+static B2LSurface *b2l_ring[2];
+static bool b2l_ring_on;
+static int b2l_ring_front = -1;
+static bool b2l_ring_valid[2][B2L_RING_BANDS];
+static uint64_t b2l_ring_hash[2][B2L_RING_BANDS];
+
+static uint64_t
+b2l_band_hash(const uint8_t *p, uint32_t bytesPerRow, uint32_t rows, uint32_t rowBytes)
+{
+	const uint64_t prime = 0x100000001b3ULL;
+	uint64_t a = 0xcbf29ce484222325ULL, b = a ^ 1, c = a ^ 2, d = a ^ 3;
+	for (uint32_t r = 0; r < rows; r++) {
+		const uint64_t *w = (const uint64_t *)(p + (uint64_t)r * bytesPerRow);
+		for (uint32_t i = 0; i < rowBytes / 8; i += 4) {
+			a = (a ^ w[i]) * prime;
+			b = (b ^ w[i + 1]) * prime;
+			c = (c ^ w[i + 2]) * prime;
+			d = (d ^ w[i + 3]) * prime;
+		}
+	}
+	return a ^ ((b << 13) | (b >> 51)) ^ ((c << 29) | (c >> 35)) ^ ((d << 47) | (d >> 17));
+}
+
+static bool
+b2l_ring_present(B2LSurface *s)
+{
+	uintptr_t src = s->kernelAddress();
+	int back = b2l_ring_front == 0 ? 1 : 0;
+	B2LSurface *dst = b2l_ring[back];
+	uintptr_t out = dst->kernelAddress();
+	if (src == 0 || out == 0 || s->memory == NULL || s->width != dst->width || s->height != dst->height ||
+	    s->bytesPerElement != 4 || s->elementWidth != 1 || s->elementHeight != 1 || s->pixelFormat != B2L_FB_FORMAT_BGRA ||
+	    (s->offset & 7) != 0 || (s->bytesPerRow & 7) != 0 || s->bytesPerRow < s->width * 4 ||
+	    (uint64_t)s->offset + (uint64_t)(s->height - 1) * s->bytesPerRow + (uint64_t)s->width * 4 > s->memory->getLength()) {
+		return false;
+	}
+	uint32_t rowBytes = s->width * 4;
+	for (uint32_t band = 0; band * B2L_RING_BAND_ROWS < s->height; band++) {
+		uint32_t y = band * B2L_RING_BAND_ROWS;
+		uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
+		const uint8_t *from = (const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow;
+		uint64_t h = b2l_band_hash(from, s->bytesPerRow, rows, rowBytes);
+		if (b2l_ring_valid[back][band] && b2l_ring_hash[back][band] == h) {
+			continue;
+		}
+		uint8_t *to = (uint8_t *)out + (uint64_t)y * dst->bytesPerRow;
+		if (s->bytesPerRow == dst->bytesPerRow) {
+			memcpy(to, from, (size_t)rows * dst->bytesPerRow);
+		} else {
+			for (uint32_t r = 0; r < rows; r++) {
+				memcpy(to + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
+			}
+		}
+		b2l_ring_hash[back][band] = h;
+		b2l_ring_valid[back][band] = true;
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+	s->cpuUsed();
+	if (!b2l_zc_show(dst->scanoutPhys, dst->bytesPerRow)) {
+		return false;
+	}
+	b2l_ring_front = back;
+	return true;
+}
 static bool b2l_zc_active(void);
 bool HakiosMaliDrawn(B2LSurface *surface, uint64_t milliseconds);
 bool HakiosMaliDrawnBatch(B2LSurface **surfaces, uint32_t count, uint64_t milliseconds);
@@ -271,8 +338,22 @@ AppleCLCD::start(IOService *provider)
 	}
 	/* B1L-0097: backboardd drew into the panel memory itself when given it as the default surface -- every element seen
 	 * appearing one after the other. It gets ordinary memory of the same shape, shown like any other surface. */
+	if (fSurface != NULL && b2l_zc_active() && !fScaled && fLogicalW == fWidth && fLogicalH == fHeight &&
+	    (fWidth * 4) % 32 == 0 && fHeight <= B2L_RING_BANDS * B2L_RING_BAND_ROWS) {
+		for (int i = 0; i < 2; i++) {
+			b2l_ring[i] = b2l_surface_create_memory(fWidth, fHeight, fRowBytes, B2L_FB_FORMAT_BGRA, true);
+		}
+		b2l_ring_on = b2l_ring[0] != NULL && b2l_ring[1] != NULL && b2l_ring[0]->scanoutPhys != 0 &&
+		    b2l_ring[1]->scanoutPhys != 0 && b2l_ring[0]->kernelAddress() != 0 && b2l_ring[1]->kernelAddress() != 0;
+		if (!b2l_ring_on) {
+			OSSafeReleaseNULL(b2l_ring[0]);
+			OSSafeReleaseNULL(b2l_ring[1]);
+		}
+		memset(b2l_ring_valid, 0, sizeof(b2l_ring_valid));
+		IOLog("B2L FB: scan-out ring %s\n", b2l_ring_on ? "on" : "unavailable");
+	}
 	fClientSurface = fSurface != NULL ? b2l_surface_create_memory(fLogicalW, fLogicalH, fRowBytes, B2L_FB_FORMAT_BGRA,
-	    b2l_zc_active()) : NULL;
+	    b2l_zc_active() && !b2l_ring_on) : NULL;
 	IOLog("B2L FB: default surface for clients: %s (id %u, scan-out %#llx)\n",
 	    fClientSurface != NULL ? "its own memory" : "the panel memory",
 	    fClientSurface != NULL ? fClientSurface->id : (fSurface != NULL ? fSurface->id : 0),
@@ -529,6 +610,15 @@ AppleCLCD::swap(const uint8_t *rec)
 		}
 		/* GPU completion was checked for every updated layer in the
 		 * preflight pass above, before any layer can alter scan-out. */
+		if (b2l_ring_on && covered && (int)layer == top && s != fSurface && b2l_zc_active() && b2l_ring_present(s)) {
+			if (!fConsolePaused) {
+				b2l_early_gui_present();
+				fConsolePaused = true;
+				IOLog("B2L FB: first frame shown by the display itself (ring)\n");
+			}
+			s->release();
+			continue;
+		}
 		{
 			uint64_t phys = s == fSurface ? fPhys : s->scanoutPhys;
 			if (phys != 0 && covered && (int)layer == top && b2l_zc_show(phys, s->bytesPerRow)) {
