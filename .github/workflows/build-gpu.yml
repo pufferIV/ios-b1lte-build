@@ -19,6 +19,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_INSTALL_UPGRADE: "1"
       GPU_HOME: ${{ github.workspace }}/gpuhome
       HAKIOS_COMMIT: 305e1bdf292455e1f66c3b2afb5c11b3ff8e2f35
 
