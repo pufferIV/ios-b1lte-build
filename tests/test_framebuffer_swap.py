@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess, tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'xnu-overlay/iokit/Kernel/arm/B2LFramebuffer.cpp').read_text()
-get=s[s.index('static uint32_t\nget32('):s.index('\n/* B1L-0095: B2LPerf.h */')]
+get=s[s.index('static uint32_t\nget32('):s.index('\nbool\nIOMobileFramebufferUserClient::initWithTask')]
 code=r'''
 #include <cassert>
 #include <cstdint>
@@ -14,20 +14,13 @@ code=r'''
 #include "B2LBlit.h"
 #define B2L_FB_LAYERS 4
 #define B2L_FB_FORMAT_BGRA 0x42475241
-#define B2L_FB_GPU_WAIT_MS 12
-#define B2L_PERF_KINDS 8
-#define B2L_CALL_KINDS 3
-#define B2L_PERF_BLIT 1
-#define NSEC_PER_SEC 1000000000ULL
 struct Memory {uint64_t length;uint64_t getLength(){return length;}};
 struct B2LSurface {
  uint32_t width=4,height=3,bytesPerRow=24,offset=8,pixelFormat=B2L_FB_FORMAT_BGRA;
  uint32_t bytesPerElement=4,elementWidth=1,elementHeight=1;
- uint64_t scanoutPhys=0;
  uint8_t data[80]{};Memory backing{80};Memory *memory=&backing;int refs=0;
  uintptr_t kernelAddress(){return (uintptr_t)data;}
  void release(){--refs;}
- void cpuUsed(){}
 };
 static B2LSurface surfaces[5];
 static B2LSurface *b2l_surface_copy(uint32_t id){
@@ -35,21 +28,14 @@ static B2LSurface *b2l_surface_copy(uint32_t id){
 }
 #define OSSafeReleaseNULL(p) do{if(p){p->release();p=nullptr;}}while(0)
 static unsigned locks,shown;
-static uint64_t mach_absolute_time(){static uint64_t t=1000;return ++t;}
-static void absolutetime_to_nanoseconds(uint64_t v,uint64_t *out){*out=v;}
-static void b2l_perf_note(int,uint64_t,uint64_t){}
-static void b2l_perf_call(int,uint32_t,uint64_t){}
-static bool b2l_zc_show(uint64_t,uint32_t){return false;}
-static bool HakiosMaliDrawnBatch(B2LSurface **,uint32_t,uint64_t){return true;}
-static void b2l_early_gui_present(){++shown;}
-static void b2l_diag_record(const char*,...){}
-static void IOLog(const char*,...){}
 static void IOLockLock(void*){++locks;}
 static void IOLockUnlock(void*){assert(locks);--locks;}
+static void b2l_early_gui_present(){++shown;}
+static void IOLog(const char*,...){}
+static void b2l_diag_record(const char*,...){}
 class AppleCLCD {
  public:
- uintptr_t fPixels;uint64_t fPhys=0;uint32_t fWidth=4,fHeight=3,fRowBytes=20;
- uint32_t fLogicalW=4,fLogicalH=3;bool fScaled=false;
+ uintptr_t fPixels;uint32_t fWidth=4,fHeight=3,fRowBytes=20;
  B2LSurface *fSurface=nullptr;void *fLock=nullptr;bool fConsolePaused=false;
  void swap(const uint8_t*);
 };
@@ -102,31 +88,15 @@ int main(){
  // All four enabled layers are read, copied in order and released.
  memset(client,0,sizeof(client));for(unsigned i=0;i<4;++i)layer(client,i,i+1);
  put(client,0x164,15);fb.swap(client+0x18);check(4);
- // The production swap path has no diagnostic counters; verify its
- // observable contract directly: final opaque layer, intact scanout and
- // balanced surface references (checked by check(4) above).
-
- // A translucent BGRA layer (the Liquid Glass case) must blend over the
- // previous opaque layer instead of replacing its transparent pixels.
- memset(client,0,sizeof(client));memset(panel,0xa5,sizeof(panel));
- for(unsigned y=0;y<3;++y)for(unsigned x=0;x<4;++x){
-   uint32_t base=0xff3c2814u;       // BGRA: 20,40,60,255
-   uint32_t glass=0x80002040u;      // BGRA premultiplied: 64,32,0,128
-   memcpy(surfaces[1].data+8+y*24+x*4,&base,4);
-   memcpy(surfaces[2].data+8+y*24+x*4,&glass,4);
- }
- layer(client,0,1);layer(client,1,2);put(client,0x164,3);
- fb.swap(client+0x18);
- for(unsigned y=0;y<3;++y)for(unsigned x=0;x<4;++x){
-   const uint8_t *p=panel+4+y*20+x*4;
-   assert(p[0]==74&&p[1]==52&&p[2]==30&&p[3]==255);
- }
- for(unsigned i=1;i<=4;++i)assert(surfaces[i].refs==0);
- assert(locks==0);
+ assert(b2l_fb_received==11&&b2l_fb_copied==8);
+ assert(b2l_fb_disabled==1&&b2l_fb_missing==1&&b2l_fb_unsupported==1&&b2l_fb_bounds==2);
+ assert(b2l_fb_last_mask==15&&b2l_fb_last_disabled==0&&b2l_fb_last_id==4);
+ b2l_fb_progress(600); // diagnostics leave scanout, masks and references unchanged
+ check(4);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='b2l-fb-swap-') as tmp:
  tmp=Path(tmp);src=tmp/'check.cpp';src.write_text(code);binary=tmp/'check'
  subprocess.run(['clang++','-std=c++17','-g','-O1','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I',str(root/'xnu-overlay/iokit/Kernel/arm'),str(src),'-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True)
-print('PASS: native SwapEnd, alpha-composited Liquid Glass layers, opaque-only direct scanout, masks, bounds and surface releases (ASan/UBSan)')
+print('PASS: native client-relative swap fixture reaches actual CPU blit; disable masks, padded rows, bounds and surface releases (ASan/UBSan)')

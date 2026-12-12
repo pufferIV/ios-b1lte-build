@@ -22,58 +22,15 @@ static inline int b2l_blit(void *dst,uint64_t dbytes,uint32_t dw,uint32_t dh,uin
     uint64_t end_s=(uint64_t)soff+((uint64_t)sy+h-1)*ss+((uint64_t)sx+w)*4;
     uint64_t end_d=((uint64_t)dy+h-1)*ds+((uint64_t)dx+w)*4;
     if(end_s>sbytes||end_d>dbytes)return 0;
-    /* Re-presenting the exact same allocation is already correct. */
-    if(dst==src && soff==0 && ds==ss && sx==dx && sy==dy)return 1;
-    /* IOSurface BGRA from CoreAnimation is premultiplied. Glass and other
-     * translucent layers must be composited over the existing frame, not
-     * copied over it (which exposes their transparent pixels as flashes).
-     * Opaque rows retain the original bulk memmove path. */
-    for(uint32_t y=0;y<h;++y){
-        uint8_t *d=(uint8_t*)dst+((uint64_t)dy+y)*ds+(uint64_t)dx*4;
-        const uint8_t *p=(const uint8_t*)src+soff+((uint64_t)sy+y)*ss+(uint64_t)sx*4;
-        uint32_t x=0;
-        for(;x<w && p[(uint64_t)x*4+3]==255;++x){}
-        if(x==w){memmove(d,p,(size_t)w*4);continue;}
-        for(x=0;x<w;++x,d+=4,p+=4){
-            uint32_t a=p[3];
-            if(a==255){memcpy(d,p,4);continue;}
-            if(a==0)continue;
-            uint32_t inv=255-a;
-            d[0]=(uint8_t)(p[0]+((uint32_t)d[0]*inv+127)/255);
-            d[1]=(uint8_t)(p[1]+((uint32_t)d[1]*inv+127)/255);
-            d[2]=(uint8_t)(p[2]+((uint32_t)d[2]*inv+127)/255);
-            d[3]=(uint8_t)(a+((uint32_t)d[3]*inv+127)/255);
-        }
-    }
+    /* memmove tolerates the default scanout surface being re-presented. */
+    for(uint32_t y=0;y<h;++y)
+        memmove((uint8_t*)dst+((uint64_t)dy+y)*ds+(uint64_t)dx*4,
+                (const uint8_t*)src+soff+((uint64_t)sy+y)*ss+(uint64_t)sx*4,(size_t)w*4);
     return 1;
 }
 
-/* A full-screen BGRA surface is eligible for direct DECON scanout only when every
- * pixel is opaque. Geometry alone is not enough: a translucent Liquid Glass layer
- * must be blended with the layers underneath it. */
-static inline int b2l_opaque_bgra(const void *src,uint64_t sbytes,uint32_t sw,uint32_t sh,
-    uint32_t ss,uint32_t soff)
-{
-    if(!src||!sw||!sh||sw>16384||sh>16384||ss<sw*4||ss>65536)return 0;
-    uint64_t end=(uint64_t)soff+((uint64_t)sh-1)*ss+(uint64_t)sw*4;
-    if(end>sbytes)return 0;
-    const uint8_t *base=(const uint8_t*)src+soff;
-    const uint64_t alpha=0xff000000ff000000ULL;
-    for(uint32_t y=0;y<sh;++y){
-        const uint8_t *p=base+(uint64_t)y*ss;
-        uint32_t x=0;
-        for(;x+1<sw;x+=2){
-            uint64_t pair;
-            memcpy(&pair,p+(uint64_t)x*4,sizeof(pair));
-            if((pair&alpha)!=alpha)return 0;
-        }
-        if(x<sw&&p[(uint64_t)x*4+3]!=255)return 0;
-    }
-    return 1;
-}
-
-/* B1L-0348: layers are composed in order with premultiplied BGRA source-over. An opaque top layer covering the
- * panel can still be presented directly. Returns that last layer (-1: none): updated, not disabled, with a surface. */
+/* B1L-0348: the layers are copied in order without blending, so the last one shown is all that is seen when it covers
+ * the panel. Returns that last layer (-1: none): updated, not disabled, with a surface. */
 static inline int b2l_top_layer(uint32_t updated,uint32_t disabled,const uint32_t *ids,uint32_t count)
 {
     for(int i=(int)count-1;i>=0;--i)
@@ -132,18 +89,7 @@ static inline int b2l_blit_scaled(void *dst,uint64_t dbytes,uint32_t dw,uint32_t
         uint32_t lx=(uint32_t)(acc/dw),rem=(uint32_t)(acc%dw);
         for(uint32_t px=px0;px<px1;++px){
             uint32_t c=lx<(uint32_t)dx?(uint32_t)dx:(lx>(uint32_t)dx+w-1?(uint32_t)dx+w-1:lx);
-            const uint32_t *pixel=&in[(uint32_t)sx+c-(uint32_t)dx];
-            uint8_t *target=(uint8_t *)&out[px-px0];
-            const uint8_t *source=(const uint8_t *)pixel;
-            uint32_t a=source[3];
-            if(a==255)memcpy(target,source,4);
-            else if(a!=0){
-                uint32_t inv=255-a;
-                target[0]=(uint8_t)(source[0]+((uint32_t)target[0]*inv+127)/255);
-                target[1]=(uint8_t)(source[1]+((uint32_t)target[1]*inv+127)/255);
-                target[2]=(uint8_t)(source[2]+((uint32_t)target[2]*inv+127)/255);
-                target[3]=(uint8_t)(a+((uint32_t)target[3]*inv+127)/255);
-            }
+            out[px-px0]=in[(uint32_t)sx+c-(uint32_t)dx];
             rem+=lw;
             while(rem>=dw){rem-=dw;++lx;}
         }
