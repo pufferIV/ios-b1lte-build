@@ -2509,6 +2509,21 @@ static uint64_t b2l_txl_stale_cleared;   /* B2L (B1L-0315): stale reused targets
 static struct { struct rwa_texture_shape shape; struct rwa_texture *t; uint64_t at, bytes; } b2l_ml_pool[B2L_ML_POOL];
 static unsigned b2l_ml_n;
 static uint64_t b2l_ml_bytes;
+static BOOL
+b2l_ml_enabled(void)
+{
+	static int state = -1;
+	if (state < 0) {
+		char args[1024] = "";
+		size_t size = sizeof(args) - 1;
+		const char *at;
+		state = 1;
+		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "b2l_mlpool=")) != NULL &&
+		    (at == args || at[-1] == ' '))
+			state = strtoul(at + strlen("b2l_mlpool="), NULL, 10) != 0;
+	}
+	return state == 1;
+}
 static uint64_t
 b2l_ml_size(const struct rwa_texture_shape *s)
 {
@@ -2527,6 +2542,8 @@ static struct rwa_texture *
 b2l_ml_take(const struct rwa_texture_shape *shape, uint64_t now)
 {
 	struct rwa_texture *t = NULL;
+	if (!b2l_ml_enabled())
+		return NULL;
 	for (unsigned i = 0; i < b2l_ml_n;) {
 		if (now - b2l_ml_pool[i].at > B2L_ML_POOL_AGE_NS) {
 			b2l_ml_drop(i);
@@ -2547,7 +2564,7 @@ static BOOL
 b2l_ml_give(const struct rwa_texture_shape *shape, struct rwa_texture *t, uint64_t now)
 {
 	uint64_t bytes = b2l_ml_size(shape);
-	if (bytes > B2L_ML_POOL_BYTES)
+	if (!b2l_ml_enabled() || bytes > B2L_ML_POOL_BYTES)
 		return NO;
 	/* B1L-0321: full, the oldest goes instead of this one (0318: 250 of 1439 reused; the slots filled with small
 	 * textures and the full-screen targets, freed last, were refused and made again each frame) */
