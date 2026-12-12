@@ -40,11 +40,12 @@ jobs:
       - name: Install build tools
         run: |
           set -euxo pipefail
-          brew install meson ninja bison flex pkgconf || true
-          brew link --overwrite --force python@3.15 >/dev/null 2>&1 || true
-          command -v meson ninja pkgconf
+          brew install ninja pkgconf bison || true
+          python3 -m pip install --break-system-packages --user meson || python3 -m pip install --user meson
+          export PATH="$HOME/Library/Python/$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')/bin:$PATH"
+          echo "$HOME/Library/Python/$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')/bin" >> "$GITHUB_PATH"
+          command -v meson ninja pkgconf flex
           test -x "$(brew --prefix bison)/bin/bison"
-          test -x "$(brew --prefix flex)/bin/flex"
           python3 --version
           meson --version
           "$(brew --prefix bison)/bin/bison" --version | head -1
