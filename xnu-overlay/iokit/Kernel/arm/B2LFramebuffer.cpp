@@ -151,6 +151,7 @@ OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
 /* B1L-0096: the zero-copy display, below */
 static void b2l_zc_init(uint64_t panel);
 static bool b2l_zc_show(uint64_t phys, uint32_t bytesPerRow);
+static void b2l_zc_wait_latch(void);
 
 #define B2L_RING_BAND_ROWS 32
 #define B2L_RING_BANDS 256
@@ -191,14 +192,26 @@ b2l_ring_present(B2LSurface *s)
 		return false;
 	}
 	uint32_t rowBytes = s->width * 4;
-	for (uint32_t band = 0; band * B2L_RING_BAND_ROWS < s->height; band++) {
+	uint64_t hashes[B2L_RING_BANDS];
+	uint32_t bands = (s->height + B2L_RING_BAND_ROWS - 1) / B2L_RING_BAND_ROWS;
+	uint64_t t0 = mach_absolute_time();
+	for (uint32_t band = 0; band < bands; band++) {
+		uint32_t y = band * B2L_RING_BAND_ROWS;
+		uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
+		hashes[band] = b2l_band_hash((const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow, s->bytesPerRow,
+		    rows, rowBytes);
+	}
+	uint64_t t1 = mach_absolute_time();
+	b2l_zc_wait_latch();
+	uint64_t t2 = mach_absolute_time();
+	uint32_t copied = 0;
+	for (uint32_t band = 0; band < bands; band++) {
+		if (b2l_ring_valid[back][band] && b2l_ring_hash[back][band] == hashes[band]) {
+			continue;
+		}
 		uint32_t y = band * B2L_RING_BAND_ROWS;
 		uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
 		const uint8_t *from = (const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow;
-		uint64_t h = b2l_band_hash(from, s->bytesPerRow, rows, rowBytes);
-		if (b2l_ring_valid[back][band] && b2l_ring_hash[back][band] == h) {
-			continue;
-		}
 		uint8_t *to = (uint8_t *)out + (uint64_t)y * dst->bytesPerRow;
 		if (s->bytesPerRow == dst->bytesPerRow) {
 			memcpy(to, from, (size_t)rows * dst->bytesPerRow);
@@ -207,8 +220,25 @@ b2l_ring_present(B2LSurface *s)
 				memcpy(to + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
 			}
 		}
-		b2l_ring_hash[back][band] = h;
+		b2l_ring_hash[back][band] = hashes[band];
 		b2l_ring_valid[back][band] = true;
+		copied++;
+	}
+	uint64_t t3 = mach_absolute_time();
+	static uint64_t n, hashAbs, waitAbs, copyAbs, bandsCopied;
+	n++;
+	hashAbs += t1 - t0;
+	waitAbs += t2 - t1;
+	copyAbs += t3 - t2;
+	bandsCopied += copied;
+	if (n == 300) {
+		uint64_t h, w, c;
+		absolutetime_to_nanoseconds(hashAbs, &h);
+		absolutetime_to_nanoseconds(waitAbs, &w);
+		absolutetime_to_nanoseconds(copyAbs, &c);
+		IOLog("B2L RING: 300 swaps: hash %llu us, latch wait %llu us, copy %llu us per swap, %llu of %u bands copied\n",
+		    h / 300000, w / 300000, c / 300000, bandsCopied / 300, bands);
+		n = hashAbs = waitAbs = copyAbs = bandsCopied = 0;
 	}
 	__asm__ volatile("dsb sy" ::: "memory");
 	s->cpuUsed();
@@ -879,6 +909,17 @@ b2l_zc_active(void)
 	return b2l_zc_on;
 }
 
+static void
+b2l_zc_wait_latch(void)
+{
+	if (!b2l_zc_on || b2l_zc_decon == NULL) {
+		return;
+	}
+	for (int i = 0; (b2l_zc_decon[B2L_DECON_UPDATE_REQ] & B2L_DECON_UPDATE_BITS) != 0 && i < 50; i++) {
+		IOSleep(1);
+	}
+}
+
 /* the display reads `phys` from the next frame on; false (and zero-copy off for good) when DECON did not take it */
 static bool
 b2l_zc_show(uint64_t phys, uint32_t bytesPerRow)
@@ -906,8 +947,12 @@ b2l_zc_show(uint64_t phys, uint32_t bytesPerRow)
 		__asm__ volatile("dsb sy" ::: "memory");
 		b2l_zc_decon[B2L_DECON_UPDATE_REQ] = b2l_zc_decon[B2L_DECON_UPDATE_REQ] | B2L_DECON_UPDATE_BITS;
 		__asm__ volatile("dsb sy" ::: "memory");
-		for (int i = 0; ((req = b2l_zc_decon[B2L_DECON_UPDATE_REQ]) & B2L_DECON_UPDATE_BITS) != 0 && i < 50; i++) {
-			IOSleep(1);
+		if (b2l_zc_flips < 8) {
+			for (int i = 0; ((req = b2l_zc_decon[B2L_DECON_UPDATE_REQ]) & B2L_DECON_UPDATE_BITS) != 0 && i < 50; i++) {
+				IOSleep(1);
+			}
+		} else {
+			req = 0;
 		}
 	}
 	if (b2l_zc_flips < 8 || (req & B2L_DECON_UPDATE_BITS) != 0) {
