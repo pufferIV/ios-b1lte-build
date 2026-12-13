@@ -229,6 +229,7 @@ bool B2LInput::start(IOService *provider){
     IOLog("B2L INPUT: GPIO GPA0.3/4/6 GPA2.4; active-low; Bixby=Home; sec_ts=%s\n",touch?"ready":"unavailable");
     return true;
 }
+static uint64_t b2l_input_busy_until;
 void B2LInput::poll(OSObject *owner,IOTimerEventSource *sender){
     B2LInput *s=(B2LInput*)owner;
     uint64_t begin=uptimeUS();
@@ -255,6 +256,7 @@ void B2LInput::poll(OSObject *owner,IOTimerEventSource *sender){
         uint8_t events[32][B2L_SEC_TS_EVENT_SIZE]={{0}};
         bool ok=s->command(0x60,events[0],B2L_SEC_TS_EVENT_SIZE);
         if(ok && events[0][0]){
+            b2l_input_busy_until=begin+500000;
             ++s->eventCount;
             if(B2LSecTsParseEvent(events[0],&s->pointer)==B2LSecTsUpdated){
                 ++s->updateCount;
@@ -298,7 +300,7 @@ void B2LInput::poll(OSObject *owner,IOTimerEventSource *sender){
             *(volatile uint32_t*)(s->gpio+0x04),*(volatile uint32_t*)(s->gpio+0x44));
         s->maxPending=0;s->maxPollGapUS=0;s->maxPollWorkUS=0;s->maxTransferUS=0;
     }
-    sender->setTimeoutMS(20);
+    sender->setTimeoutUS(end<b2l_input_busy_until||s->pointer.Active?6000:12000);
 }
 void B2LInput::stop(IOService *p){if(timer)timer->cancelTimeout();if(i2c)quiesce();IOService::stop(p);}
 void B2LInput::free(){

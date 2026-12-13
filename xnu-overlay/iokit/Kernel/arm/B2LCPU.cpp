@@ -548,7 +548,9 @@ static void b2l_dvfs_start(processor_t const procs[MAX_CPUS])
      * DTB itself lists (dm-constraints / ufc tables), one step under each table top;
      * M4 uses its DT max-freq = pm_qos-booting (Samsung applies it at every boot). */
     static const uint32_t idx[3] = { 2, 3, 4 };
-    static const uint32_t target[3] = { 1456000, 2210000, 2080000 };
+    uint32_t target[3] = { 1456000, 2314000, 2704000 };
+    PE_parse_boot_argn("b2l_a75_khz", &target[1], sizeof(target[1]));
+    PE_parse_boot_argn("b2l_m4_khz", &target[2], sizeof(target[2]));
     /* B1L-0320: A55 1846 -> 1456 MHz (a level of its fvmap, used by the throttle in 0319), and held there: since
      * B1L-0319 they run background QoS only; less heat (little zone 84-86 C in 0319), and no runtime frequency
      * changes on cl0 (the 0319 total freeze came right after one; a lead to confirm, P27). */
