@@ -132,9 +132,9 @@ static void pacga_fast_tests(void){
  }
  /* Both the trapped PC and the resulting PC remain checked before state changes. */
  {arm_saved_state_t s=initial(),old;s.pc=MACH_VM_MAX_ADDRESS-4;old=s;
-  assert(!b2l_arm64e_compat_emulate(&s,pacga_word(0,1,2)));assert(!memcmp(&s,&old,sizeof(s));}
+  assert(!b2l_arm64e_compat_emulate(&s,pacga_word(0,1,2)));assert(!memcmp(&s,&old,sizeof(s)));}
  {arm_saved_state_t s=initial(),old;s.pc|=2;old=s;
-  assert(!b2l_arm64e_compat_emulate(&s,pacga_word(0,1,2)));assert(!memcmp(&s,&old,sizeof(s));}
+  assert(!b2l_arm64e_compat_emulate(&s,pacga_word(0,1,2)));assert(!memcmp(&s,&old,sizeof(s)));}
  puts("PACGA direct wrapper fast path: 4096 register aliases, SP/XZR, FP/LR, exact state, bounded register traffic and PC guards PASS");
 }
 static void pair_tests(void){
