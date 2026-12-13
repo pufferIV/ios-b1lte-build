@@ -2503,8 +2503,8 @@ static uint64_t b2l_txl_stale_cleared;   /* B2L (B1L-0315): stale reused targets
  * gives a memoryless texture no contents to load or keep (its passes clear or don't care), so one freed is handed
  * back as-is to the next of the same shape. Held under the Mesa lock (B2L_MESA_SCOPE), like the counters.
  * shortcut: a linear scan of 32 entries and a byte cap of 96 MB counted as 8 bytes a pixel; fine for this load. */
-#define B2L_ML_POOL 128   /* B1L-0321: 32 -> 64; B1L-0330: 128 */
-#define B2L_ML_POOL_BYTES (320ull << 20)   /* B1L-0315: render targets too; B1L-0330: 128 -> 320 MB, nine full-screen RGBA16F targets */
+#define B2L_ML_POOL 192   /* B1L-0321: 32 -> 64; B1L-0330: 128; B1L-0374: 192 */
+#define B2L_ML_POOL_BYTES (384ull << 20)   /* B1L-0315: render targets too; B1L-0330: 320 MB; B1L-0374: 384 MB */
 #define B2L_ML_POOL_AGE_NS 1000000000ull   /* B1L-0315: 1 s */
 static struct { struct rwa_texture_shape shape; struct rwa_texture *t; uint64_t at, bytes; } b2l_ml_pool[B2L_ML_POOL];
 static unsigned b2l_ml_n;
