@@ -18,7 +18,7 @@ extern "C" {
 #include "B2LSecTsParser.h"
 }
 struct OSObject{};
-struct IOTimerEventSource{unsigned ms=0;void setTimeoutMS(unsigned n){ms=n;}};
+struct IOTimerEventSource{unsigned ms=0;void setTimeoutMS(unsigned n){ms=n;}void setTimeoutUS(unsigned n){ms=n/1000;}};
 static uint64_t tick=1;
 static std::vector<std::tuple<int,int,int,int>> delivered;
 static std::vector<std::pair<int,int>> keys;
@@ -38,7 +38,7 @@ public:
  unsigned debounce[4]={},failures=0,keyLogs=0,recoveries=0;
  B2L_SEC_TS_POINTER pointer={};
  uint64_t pollCount=0,eventCount=0,updateCount=0,bulkCount=0,transferFailures=0;
- uint64_t lastPollStart=0,lastDiagnostic=0,maxPollGapUS=0,maxPollWorkUS=0;
+ uint64_t lastPollStart=0,lastDiagnostic=0,maxPollGapUS=0,maxPollWorkUS=0,busyUntil=0;
  unsigned maxPending=0,quiesced=0;
  unsigned initAttempts=0,initCalls=0;bool initPending=false;uint64_t nextInitUS=0;
  uint64_t transferTimeUS=0,maxTransferUS=0;
@@ -60,12 +60,12 @@ public:
 post=r'''
 int main(){
  IOTimerEventSource timer;
- {B2LInput s;s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);assert(s.next==1&&!s.eventCount&&timer.ms==20);}
+ {B2LInput s;s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);assert(s.next==1&&!s.eventCount&&timer.ms==12);}
  // Deferred retry runs after its deadline and preserves the GPIO/poll cadence.
  {B2LInput s;s.touch=false;s.initPending=true;s.nextInitUS=tick+1000000;
-  B2LInput::poll(&s,&timer);assert(!s.initCalls&&s.initPending&&timer.ms==20);
+  B2LInput::poll(&s,&timer);assert(!s.initCalls&&s.initPending&&timer.ms==12);
   tick=s.nextInitUS;s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);
-  assert(s.initCalls==1&&s.touch&&!s.initPending&&s.next==1&&timer.ms==20);
+  assert(s.initCalls==1&&s.touch&&!s.initPending&&s.next==1&&timer.ms==12);
  }
  // Preserve a press, 30 moves and release in chronological order using 2 bus commands.
  {B2LInput s;delivered.clear();std::vector<Event> bulk;
@@ -91,7 +91,7 @@ int main(){
  {B2LInput s;delivered.clear();s.add(0x60,{event(1,10,20,0)});B2LInput::poll(&s,&timer);
   for(unsigned i=0;i<3;i++){s.add(0x60,{Event{}},false);B2LInput::poll(&s,&timer);}
   assert(!s.touch&&s.transferFailures==3&&s.quiesced==1&&delivered.size()==2&&std::get<1>(delivered.back())==0);
-  B2LInput::poll(&s,&timer);assert(s.next==4&&timer.ms==20);
+  B2LInput::poll(&s,&timer);assert(s.next==4&&timer.ms==6);
  }
  // Physical volume GPIOs are active-low, debounced, and sent as key 1/2.
  {B2LInput s;keys.clear();auto *dat=(uint32_t*)(s.gpio+0x04);
@@ -109,7 +109,7 @@ int main(){
  }
  // Diagnostics expose scheduling gaps without changing GPIO debounce cadence.
  {B2LInput s;s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);tick+=75000;
-  s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);assert(s.maxPollGapUS>=75000&&s.maxPollWorkUS&&timer.ms==20);}
+  s.add(0x60,{Event{}});B2LInput::poll(&s,&timer);assert(s.maxPollGapUS>=75000&&s.maxPollWorkUS&&timer.ms==12);}
 }
 '''
 with tempfile.TemporaryDirectory(prefix='b2l-input-poll-') as td:
