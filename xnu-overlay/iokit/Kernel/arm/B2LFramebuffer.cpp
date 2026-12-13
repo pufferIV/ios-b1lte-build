@@ -160,117 +160,82 @@ static B2LSurface *b2l_ring[2];
 static bool b2l_ring_on;
 static int b2l_ring_front = -1;
 static bool b2l_ring_valid[2][B2L_RING_BANDS];
-static uint64_t b2l_ring_hash[2][B2L_RING_BANDS];
 
-static uint64_t
-b2l_band_hash(const uint8_t *p, uint32_t bytesPerRow, uint32_t rows, uint32_t rowBytes)
+/* Compare pixels, not padding. memcmp is optimized by the target compiler and
+ * can stop as soon as an animated band differs. The old rolling hash read the
+ * entire frame and performed several serial integer dependency chains. */
+static bool
+b2l_ring_band_equal(const uint8_t *from, const uint8_t *to, uint32_t srcBpr,
+    uint32_t dstBpr, uint32_t rowBytes, uint32_t rows)
 {
-	uint64_t a = 0x9e3779b97f4a7c15ULL, b = 0xc2b2ae3d27d4eb4fULL, c = 0x165667b19e3779f9ULL, d = 0x27d4eb2f165667c5ULL;
+	if (srcBpr == dstBpr && rowBytes == srcBpr) {
+		return memcmp(from, to, (size_t)rows * rowBytes) == 0;
+	}
 	for (uint32_t r = 0; r < rows; r++) {
-		const uint64_t *w = (const uint64_t *)(p + (uint64_t)r * bytesPerRow);
-		for (uint32_t i = 0; i < rowBytes / 8; i += 8) {
-			__builtin_prefetch(w + i + 32);
-			a = (((a + w[i]) << 5) | ((a + w[i]) >> 59)) ^ w[i + 4];
-			b = (((b + w[i + 1]) << 5) | ((b + w[i + 1]) >> 59)) ^ w[i + 5];
-			c = (((c + w[i + 2]) << 5) | ((c + w[i + 2]) >> 59)) ^ w[i + 6];
-			d = (((d + w[i + 3]) << 5) | ((d + w[i + 3]) >> 59)) ^ w[i + 7];
+		if (memcmp(from + (uint64_t)r * srcBpr, to + (uint64_t)r * dstBpr, rowBytes) != 0) {
+			return false;
 		}
 	}
-	return a ^ ((b << 13) | (b >> 51)) ^ ((c << 29) | (c >> 35)) ^ ((d << 47) | (d >> 17));
+	return true;
 }
 
-static uint32_t b2l_ring_recent;
-
-#define B2L_RING_COPY_CHUNKS 24
-#define B2L_RING_COPY_WORKERS 2
-static thread_call_t b2l_ring_calls[B2L_RING_COPY_WORKERS];
-static volatile uint64_t b2l_ring_state;
-static uint32_t b2l_ring_gen;
-static volatile uint32_t b2l_ring_finished;
-static const uint8_t *b2l_ring_from;
-static uint8_t *b2l_ring_to;
-static uint32_t b2l_ring_src_bpr, b2l_ring_dst_bpr, b2l_ring_row_bytes, b2l_ring_rows, b2l_ring_per;
-
-static void
-b2l_ring_copy_work(uint32_t gen)
+/* Coalesce adjacent dirty bands. A scrolling/animated screen often dirties
+ * most bands; cleaning each 32-row band separately made cache maintenance a
+ * large part of presentation time. One contiguous run needs one clean. */
+static uint32_t
+b2l_ring_copy_changed(const uint8_t *from, uint8_t *to, uint32_t srcBpr,
+    uint32_t dstBpr, uint32_t rowBytes, uint32_t height, uint32_t bands,
+    const bool *changed, bool *valid)
 {
-	for (;;) {
-		uint64_t cur = __atomic_load_n(&b2l_ring_state, __ATOMIC_ACQUIRE);
-		if ((uint32_t)(cur >> 32) != gen || (uint32_t)cur >= B2L_RING_COPY_CHUNKS) {
-			return;
-		}
-		if (!__atomic_compare_exchange_n(&b2l_ring_state, &cur, cur + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+	uint32_t copied = 0;
+	uint32_t band = 0;
+	while (band < bands) {
+		if (!changed[band]) {
+			band++;
 			continue;
 		}
-		uint32_t y = (uint32_t)cur * b2l_ring_per;
-		uint32_t rows = y >= b2l_ring_rows ? 0 : (b2l_ring_rows - y < b2l_ring_per ? b2l_ring_rows - y : b2l_ring_per);
-		if (rows != 0) {
-			if (b2l_ring_src_bpr == b2l_ring_dst_bpr) {
-				memcpy(b2l_ring_to + (uint64_t)y * b2l_ring_dst_bpr, b2l_ring_from + (uint64_t)y * b2l_ring_src_bpr,
-				    (size_t)rows * b2l_ring_dst_bpr);
-			} else {
-				for (uint32_t r = 0; r < rows; r++) {
-					memcpy(b2l_ring_to + (uint64_t)(y + r) * b2l_ring_dst_bpr,
-					    b2l_ring_from + (uint64_t)(y + r) * b2l_ring_src_bpr, b2l_ring_row_bytes);
-				}
+		uint32_t first = band;
+		while (band < bands && changed[band]) band++;
+		uint32_t y = first * B2L_RING_BAND_ROWS;
+		uint32_t end = band * B2L_RING_BAND_ROWS;
+		if (end > height) end = height;
+		uint32_t rows = end - y;
+		if (srcBpr == dstBpr) {
+			memcpy(to + (uint64_t)y * dstBpr, from + (uint64_t)y * srcBpr,
+			    (size_t)rows * dstBpr);
+		} else {
+			for (uint32_t r = 0; r < rows; r++) {
+				memcpy(to + (uint64_t)(y + r) * dstBpr,
+				    from + (uint64_t)(y + r) * srcBpr, rowBytes);
 			}
 		}
-		if (rows != 0) {
-			b2l_cache_clean_range((uintptr_t)(b2l_ring_to + (uint64_t)y * b2l_ring_dst_bpr), (size_t)rows * b2l_ring_dst_bpr);
-		}
-		__atomic_fetch_add(&b2l_ring_finished, 1, __ATOMIC_RELEASE);
+		b2l_cache_clean_range((uintptr_t)(to + (uint64_t)y * dstBpr),
+		    (size_t)rows * dstBpr);
+		for (uint32_t i = first; i < band; i++) valid[i] = true;
+		copied += band - first;
 	}
+	return copied;
 }
 
 static void
-b2l_ring_copy_call(thread_call_param_t, thread_call_param_t gen)
+b2l_ring_stats(uint64_t compareAbs, uint64_t waitAbs, uint64_t copyAbs,
+    uint32_t copied, uint32_t bands, bool whole)
 {
-	b2l_ring_copy_work((uint32_t)(uintptr_t)gen);
-}
-
-static void
-b2l_ring_copy_all(const uint8_t *from, uint8_t *to, uint32_t srcBpr, uint32_t dstBpr, uint32_t rowBytes, uint32_t rows)
-{
-	b2l_ring_from = from;
-	b2l_ring_to = to;
-	b2l_ring_src_bpr = srcBpr;
-	b2l_ring_dst_bpr = dstBpr;
-	b2l_ring_row_bytes = rowBytes;
-	b2l_ring_rows = rows;
-	b2l_ring_per = (rows + B2L_RING_COPY_CHUNKS - 1) / B2L_RING_COPY_CHUNKS;
-	__atomic_store_n(&b2l_ring_finished, 0, __ATOMIC_RELAXED);
-	uint32_t gen = ++b2l_ring_gen;
-	__atomic_store_n(&b2l_ring_state, (uint64_t)gen << 32, __ATOMIC_RELEASE);
-	for (int i = 0; i < B2L_RING_COPY_WORKERS; i++) {
-		if (b2l_ring_calls[i] != NULL) {
-			thread_call_enter1(b2l_ring_calls[i], (thread_call_param_t)(uintptr_t)gen);
-		}
-	}
-	b2l_ring_copy_work(gen);
-	while (__atomic_load_n(&b2l_ring_finished, __ATOMIC_ACQUIRE) < B2L_RING_COPY_CHUNKS) {
-		__asm__ volatile("yield" ::: "memory");
-	}
-}
-static uint64_t b2l_ring_probe[B2L_RING_BANDS];
-
-static void
-b2l_ring_stats(uint64_t hashAbs, uint64_t waitAbs, uint64_t copyAbs, uint32_t copied, uint32_t bands, bool blind)
-{
-	static uint64_t n, h, w, c, bc, blinds;
+	static uint64_t n, cmp, w, c, bc, wholes;
 	n++;
-	h += hashAbs;
+	cmp += compareAbs;
 	w += waitAbs;
 	c += copyAbs;
 	bc += copied;
-	blinds += blind ? 1 : 0;
+	wholes += whole ? 1 : 0;
 	if (n == 300) {
-		uint64_t hn, wn, cn;
-		absolutetime_to_nanoseconds(h, &hn);
+		uint64_t cn, wn, xn;
+		absolutetime_to_nanoseconds(cmp, &cn);
 		absolutetime_to_nanoseconds(w, &wn);
-		absolutetime_to_nanoseconds(c, &cn);
-		IOLog("B2L RING: 300 swaps: hash %llu us, latch wait %llu us, copy %llu us per swap, %llu of %u bands copied, %llu whole\n",
-		    hn / 300000, wn / 300000, cn / 300000, bc / 300, bands, blinds);
-		n = h = w = c = bc = blinds = 0;
+		absolutetime_to_nanoseconds(c, &xn);
+		IOLog("B2L RING: 300 swaps: compare %llu us, latch wait %llu us, copy %llu us per swap, %llu of %u bands copied, %llu full\n",
+		    cn / 300000, wn / 300000, xn / 300000, bc / 300, bands, wholes);
+		n = cmp = w = c = bc = wholes = 0;
 	}
 }
 
@@ -289,58 +254,25 @@ b2l_ring_present(B2LSurface *s)
 	}
 	uint32_t rowBytes = s->width * 4;
 	uint32_t bands = (s->height + B2L_RING_BAND_ROWS - 1) / B2L_RING_BAND_ROWS;
+	if (bands == 0 || bands > B2L_RING_BANDS) return false;
+	bool changed[B2L_RING_BANDS];
 	uint64_t t0 = mach_absolute_time();
-	if (b2l_ring_recent * 2 >= bands) {
-		uint32_t moving = 0;
-		for (uint32_t band = 0; band < bands; band++) {
-			uint64_t h = b2l_band_hash((const uint8_t *)src + s->offset + (uint64_t)band * B2L_RING_BAND_ROWS * s->bytesPerRow,
-			    s->bytesPerRow, 1, rowBytes);
-			moving += h != b2l_ring_probe[band];
-			b2l_ring_probe[band] = h;
-		}
-		b2l_zc_wait_latch();
-		uint64_t t1 = mach_absolute_time();
-		b2l_ring_copy_all((const uint8_t *)src + s->offset, (uint8_t *)out, s->bytesPerRow, dst->bytesPerRow, rowBytes,
-		    s->height);
-		memset(b2l_ring_valid[back], 0, sizeof(b2l_ring_valid[back]));
-		b2l_ring_stats(t1 - t0, 0, mach_absolute_time() - t1, bands, bands, true);
-		b2l_ring_recent = moving * 4 < bands ? 0 : bands;
-	} else {
-		uint64_t hashes[B2L_RING_BANDS];
-		for (uint32_t band = 0; band < bands; band++) {
-			uint32_t y = band * B2L_RING_BAND_ROWS;
-			uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
-			hashes[band] = b2l_band_hash((const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow, s->bytesPerRow,
-			    rows, rowBytes);
-			b2l_ring_probe[band] = 0;
-		}
-		uint64_t t1 = mach_absolute_time();
-		b2l_zc_wait_latch();
-		uint64_t t2 = mach_absolute_time();
-		uint32_t copied = 0;
-		for (uint32_t band = 0; band < bands; band++) {
-			if (b2l_ring_valid[back][band] && b2l_ring_hash[back][band] == hashes[band]) {
-				continue;
-			}
-			uint32_t y = band * B2L_RING_BAND_ROWS;
-			uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
-			const uint8_t *from = (const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow;
-			uint8_t *to = (uint8_t *)out + (uint64_t)y * dst->bytesPerRow;
-			if (s->bytesPerRow == dst->bytesPerRow) {
-				memcpy(to, from, (size_t)rows * dst->bytesPerRow);
-			} else {
-				for (uint32_t r = 0; r < rows; r++) {
-					memcpy(to + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
-				}
-			}
-			b2l_cache_clean_range((uintptr_t)to, (size_t)rows * dst->bytesPerRow);
-			b2l_ring_hash[back][band] = hashes[band];
-			b2l_ring_valid[back][band] = true;
-			copied++;
-		}
-		b2l_ring_stats(t1 - t0, t2 - t1, mach_absolute_time() - t2, copied, bands, false);
-		b2l_ring_recent = copied;
+	for (uint32_t band = 0; band < bands; band++) {
+		uint32_t y = band * B2L_RING_BAND_ROWS;
+		uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
+		const uint8_t *from = (const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow;
+		const uint8_t *to = (const uint8_t *)out + (uint64_t)y * dst->bytesPerRow;
+		changed[band] = !b2l_ring_valid[back][band] ||
+		    !b2l_ring_band_equal(from, to, s->bytesPerRow, dst->bytesPerRow, rowBytes, rows);
 	}
+	uint64_t t1 = mach_absolute_time();
+	b2l_zc_wait_latch();
+	uint64_t t2 = mach_absolute_time();
+	uint32_t copied = b2l_ring_copy_changed((const uint8_t *)src + s->offset,
+	    (uint8_t *)out, s->bytesPerRow, dst->bytesPerRow, rowBytes, s->height,
+	    bands, changed, b2l_ring_valid[back]);
+	b2l_ring_stats(t1 - t0, t2 - t1, mach_absolute_time() - t2,
+	    copied, bands, copied == bands);
 	__asm__ volatile("dsb sy" ::: "memory");
 	s->cpuUsed();
 	if (!b2l_zc_show(dst->scanoutPhys, dst->bytesPerRow)) {
