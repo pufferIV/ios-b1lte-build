@@ -32,6 +32,7 @@ extern "C" void proc_selfname(char *buf, int size);
 #include <IOKit/system.h>
 #include <pexpert/pexpert.h>
 #include <kern/clock.h>
+#include <kern/thread_call.h>
 #include <sys/proc.h>
 #include <arm64/b2l_early.h>
 #include "B2LPanel.h"   /* B1L-0371: DCS to the panel, brightness step 3 */
@@ -179,6 +180,74 @@ b2l_band_hash(const uint8_t *p, uint32_t bytesPerRow, uint32_t rows, uint32_t ro
 }
 
 static uint32_t b2l_ring_recent;
+
+#define B2L_RING_COPY_CHUNKS 24
+#define B2L_RING_COPY_WORKERS 2
+static thread_call_t b2l_ring_calls[B2L_RING_COPY_WORKERS];
+static volatile uint64_t b2l_ring_state;
+static uint32_t b2l_ring_gen;
+static volatile uint32_t b2l_ring_finished;
+static const uint8_t *b2l_ring_from;
+static uint8_t *b2l_ring_to;
+static uint32_t b2l_ring_src_bpr, b2l_ring_dst_bpr, b2l_ring_row_bytes, b2l_ring_rows, b2l_ring_per;
+
+static void
+b2l_ring_copy_work(uint32_t gen)
+{
+	for (;;) {
+		uint64_t cur = __atomic_load_n(&b2l_ring_state, __ATOMIC_ACQUIRE);
+		if ((uint32_t)(cur >> 32) != gen || (uint32_t)cur >= B2L_RING_COPY_CHUNKS) {
+			return;
+		}
+		if (!__atomic_compare_exchange_n(&b2l_ring_state, &cur, cur + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+			continue;
+		}
+		uint32_t y = (uint32_t)cur * b2l_ring_per;
+		uint32_t rows = y >= b2l_ring_rows ? 0 : (b2l_ring_rows - y < b2l_ring_per ? b2l_ring_rows - y : b2l_ring_per);
+		if (rows != 0) {
+			if (b2l_ring_src_bpr == b2l_ring_dst_bpr) {
+				memcpy(b2l_ring_to + (uint64_t)y * b2l_ring_dst_bpr, b2l_ring_from + (uint64_t)y * b2l_ring_src_bpr,
+				    (size_t)rows * b2l_ring_dst_bpr);
+			} else {
+				for (uint32_t r = 0; r < rows; r++) {
+					memcpy(b2l_ring_to + (uint64_t)(y + r) * b2l_ring_dst_bpr,
+					    b2l_ring_from + (uint64_t)(y + r) * b2l_ring_src_bpr, b2l_ring_row_bytes);
+				}
+			}
+		}
+		__atomic_fetch_add(&b2l_ring_finished, 1, __ATOMIC_RELEASE);
+	}
+}
+
+static void
+b2l_ring_copy_call(thread_call_param_t, thread_call_param_t gen)
+{
+	b2l_ring_copy_work((uint32_t)(uintptr_t)gen);
+}
+
+static void
+b2l_ring_copy_all(const uint8_t *from, uint8_t *to, uint32_t srcBpr, uint32_t dstBpr, uint32_t rowBytes, uint32_t rows)
+{
+	b2l_ring_from = from;
+	b2l_ring_to = to;
+	b2l_ring_src_bpr = srcBpr;
+	b2l_ring_dst_bpr = dstBpr;
+	b2l_ring_row_bytes = rowBytes;
+	b2l_ring_rows = rows;
+	b2l_ring_per = (rows + B2L_RING_COPY_CHUNKS - 1) / B2L_RING_COPY_CHUNKS;
+	__atomic_store_n(&b2l_ring_finished, 0, __ATOMIC_RELAXED);
+	uint32_t gen = ++b2l_ring_gen;
+	__atomic_store_n(&b2l_ring_state, (uint64_t)gen << 32, __ATOMIC_RELEASE);
+	for (int i = 0; i < B2L_RING_COPY_WORKERS; i++) {
+		if (b2l_ring_calls[i] != NULL) {
+			thread_call_enter1(b2l_ring_calls[i], (thread_call_param_t)(uintptr_t)gen);
+		}
+	}
+	b2l_ring_copy_work(gen);
+	while (__atomic_load_n(&b2l_ring_finished, __ATOMIC_ACQUIRE) < B2L_RING_COPY_CHUNKS) {
+		__asm__ volatile("yield" ::: "memory");
+	}
+}
 static uint64_t b2l_ring_probe[B2L_RING_BANDS];
 
 static void
@@ -228,14 +297,8 @@ b2l_ring_present(B2LSurface *s)
 		}
 		b2l_zc_wait_latch();
 		uint64_t t1 = mach_absolute_time();
-		const uint8_t *from = (const uint8_t *)src + s->offset;
-		if (s->bytesPerRow == dst->bytesPerRow) {
-			memcpy((uint8_t *)out, from, (size_t)s->height * dst->bytesPerRow);
-		} else {
-			for (uint32_t r = 0; r < s->height; r++) {
-				memcpy((uint8_t *)out + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
-			}
-		}
+		b2l_ring_copy_all((const uint8_t *)src + s->offset, (uint8_t *)out, s->bytesPerRow, dst->bytesPerRow, rowBytes,
+		    s->height);
 		memset(b2l_ring_valid[back], 0, sizeof(b2l_ring_valid[back]));
 		b2l_ring_stats(t1 - t0, 0, mach_absolute_time() - t1, bands, bands, true);
 		b2l_ring_recent = moving * 4 < bands ? 0 : bands;
@@ -414,6 +477,9 @@ AppleCLCD::start(IOService *provider)
 			OSSafeReleaseNULL(b2l_ring[1]);
 		}
 		memset(b2l_ring_valid, 0, sizeof(b2l_ring_valid));
+		for (int i = 0; b2l_ring_on && i < B2L_RING_COPY_WORKERS; i++) {
+			b2l_ring_calls[i] = thread_call_allocate(b2l_ring_copy_call, NULL);
+		}
 		IOLog("B2L FB: scan-out ring %s\n", b2l_ring_on ? "on" : "unavailable");
 	}
 	fClientSurface = fSurface != NULL ? b2l_surface_create_memory(fLogicalW, fLogicalH, fRowBytes, B2L_FB_FORMAT_BGRA,
