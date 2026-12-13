@@ -85,6 +85,10 @@ void b2l_surface_set_scanout_shape(uint32_t width, uint32_t height, uint32_t byt
 B2LSurface *b2l_surface_create_memory(uint32_t width, uint32_t height, uint32_t bytesPerRow, uint32_t pixelFormat,
     bool contiguous);
 
+B2LSurface *b2l_surface_create_scanout_cached(uint32_t width, uint32_t height, uint32_t bytesPerRow,
+    uint32_t pixelFormat);
+void b2l_cache_clean_range(uintptr_t start, size_t length);
+
 /* Send right for the surface in task (IOSurfaceLookupFromMachPort). */
 mach_port_name_t b2l_surface_port_in_task(B2LSurface *surface, task_t task);
 

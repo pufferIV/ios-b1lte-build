@@ -376,6 +376,55 @@ b2l_surface_create_memory(uint32_t width, uint32_t height, uint32_t bytesPerRow,
 	return s;
 }
 
+void
+b2l_cache_clean_range(uintptr_t start, size_t length)
+{
+	uintptr_t p = start & ~(uintptr_t)63;
+	uintptr_t end = start + length;
+	for (; p < end; p += 64) {
+		__asm__ volatile("dc cvac, %0" ::"r"(p) : "memory");
+	}
+	__asm__ volatile("dsb sy" ::: "memory");
+}
+
+B2LSurface *
+b2l_surface_create_scanout_cached(uint32_t width, uint32_t height, uint32_t bytesPerRow, uint32_t pixelFormat)
+{
+	B2LSurface *s = b2l_surface_alloc();
+	if (s == NULL) {
+		return NULL;
+	}
+	s->width = width;
+	s->height = height;
+	s->bytesPerRow = bytesPerRow;
+	s->bytesPerElement = 4;
+	s->elementWidth = s->elementHeight = 1;
+	s->pixelFormat = pixelFormat;
+	s->allocSize = (uint32_t)round_page((uint64_t)bytesPerRow * height);
+	IOBufferMemoryDescriptor *mem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+	    kIODirectionInOut | kIOMemoryKernelUserShared | kIOMemoryPhysicallyContiguous,
+	    s->allocSize, 0x00000000FFFFF000ULL);
+	addr64_t phys = mem != NULL ? mem->getPhysicalSegment(0, NULL, kIOMemoryMapperNone) : 0;
+	if (mem == NULL || phys == 0 || phys + s->allocSize > 0x100000000ULL) {
+		if (mem != NULL) {
+			mem->release();
+		}
+		s->release();
+		return NULL;
+	}
+	s->scanoutPhys = phys;
+	OSAddAtomic64(s->allocSize, (volatile SInt64 *)&b2l_surface_wired);
+	bzero(mem->getBytesNoCopy(), s->allocSize);
+	b2l_cache_clean_range((uintptr_t)mem->getBytesNoCopy(), s->allocSize);
+	s->memory = mem;
+	s->mapCache = kIOMapDefaultCache;
+	if (!b2l_surface_publish(s)) {
+		s->release();
+		return NULL;
+	}
+	return s;
+}
+
 mach_port_name_t
 b2l_surface_port_in_task(B2LSurface *s, task_t task)
 {

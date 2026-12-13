@@ -215,6 +215,9 @@ b2l_ring_copy_work(uint32_t gen)
 				}
 			}
 		}
+		if (rows != 0) {
+			b2l_cache_clean_range((uintptr_t)(b2l_ring_to + (uint64_t)y * b2l_ring_dst_bpr), (size_t)rows * b2l_ring_dst_bpr);
+		}
 		__atomic_fetch_add(&b2l_ring_finished, 1, __ATOMIC_RELEASE);
 	}
 }
@@ -330,6 +333,7 @@ b2l_ring_present(B2LSurface *s)
 					memcpy(to + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
 				}
 			}
+			b2l_cache_clean_range((uintptr_t)to, (size_t)rows * dst->bytesPerRow);
 			b2l_ring_hash[back][band] = hashes[band];
 			b2l_ring_valid[back][band] = true;
 			copied++;
@@ -468,7 +472,7 @@ AppleCLCD::start(IOService *provider)
 	if (fSurface != NULL && b2l_zc_active() && !fScaled && fLogicalW == fWidth && fLogicalH == fHeight &&
 	    (fWidth * 4) % 64 == 0 && fHeight <= B2L_RING_BANDS * B2L_RING_BAND_ROWS) {
 		for (int i = 0; i < 2; i++) {
-			b2l_ring[i] = b2l_surface_create_memory(fWidth, fHeight, fRowBytes, B2L_FB_FORMAT_BGRA, true);
+			b2l_ring[i] = b2l_surface_create_scanout_cached(fWidth, fHeight, fRowBytes, B2L_FB_FORMAT_BGRA);
 		}
 		b2l_ring_on = b2l_ring[0] != NULL && b2l_ring[1] != NULL && b2l_ring[0]->scanoutPhys != 0 &&
 		    b2l_ring[1]->scanoutPhys != 0 && b2l_ring[0]->kernelAddress() != 0 && b2l_ring[1]->kernelAddress() != 0;
