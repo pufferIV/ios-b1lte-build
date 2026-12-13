@@ -254,6 +254,8 @@ void B2LInput::poll(OSObject *owner,IOTimerEventSource *sender){
          * Deliver the first event before the bulk read so a failed bulk read
          * cannot silently swallow a valid press/release already consumed. */
         uint8_t events[32][B2L_SEC_TS_EVENT_SIZE]={{0}};
+        const unsigned savedTimeoutUS=s->timeoutUS;
+        s->timeoutUS=6000;
         bool ok=s->command(0x60,events[0],B2L_SEC_TS_EVENT_SIZE);
         if(ok && events[0][0]){
             s->busyUntil=begin+500000;
@@ -277,6 +279,7 @@ void B2LInput::poll(OSObject *owner,IOTimerEventSource *sender){
                 }
             }
         }
+        s->timeoutUS=savedTimeoutUS;
         if(!ok)++s->transferFailures;
         if(ok)s->failures=0;
         else if(++s->failures>=3){
