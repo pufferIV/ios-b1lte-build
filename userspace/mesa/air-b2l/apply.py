@@ -4315,3 +4315,19 @@ bifrost_preprocess_nir(nir_shader *nir, unsigned gpu_id)
         u = u.replace(a, b)
     open(q, 'w').write(u)
 print('air-b2l: flat 16-bit varyings are loaded in 32 bits (B1L-0353)')
+
+# B1L-0374: the region.bin capture shows 1.39 GB of BO allocations in 10 s during glass-heavy
+# transitions. Keep a little more of the recently-used large BO working set instead of
+# destroying it at the 160 MB ceiling. These BOs remain purgeable; the kernel can reclaim
+# them under memory pressure. The existing 2 s stale age remains unchanged.
+q = sys.argv[1] + '/../../gallium/drivers/panfrost/pan_bo.c'
+u = open(q).read()
+if 'B1L-0374' not in u:
+    a = '#define B2L_CACHE_MAX (160ull << 20)   /* B2L (B1L-0305) */'
+    b = '#define B2L_CACHE_MAX (256ull << 20)   /* B2L (B1L-0305, B1L-0374) */'
+    if u.count(a) != 1:
+        sys.exit('air-b2l: pan_bo.c cache cap is not as expected (B1L-0374)')
+    u = u.replace(a, b)
+    open(q, 'w').write(u)
+print('air-b2l: purgeable Panfrost BO cache raised to 256 MB (B1L-0374)')
+
