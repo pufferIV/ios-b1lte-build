@@ -6,7 +6,7 @@ root = Path(__file__).resolve().parents[1]
 fb = (root / "xnu-overlay/iokit/Kernel/arm/B2LFramebuffer.cpp").read_text()
 vsync = (root / "patches/0114-b2l-steady-vsync.patch").read_text()
 
-assert "#define B2L_FB_GPU_WAIT_MS             12" in fb
+assert "#define B2L_FB_GPU_WAIT_MS             50" in fb
 assert "HakiosMaliDrawnBatch(ready, B2L_FB_LAYERS, B2L_FB_GPU_WAIT_MS)" in fb
 assert "HakiosMaliDrawnBatch(ready, B2L_FB_LAYERS, 100)" not in fb
 assert "static uint32_t deferred;" in fb
