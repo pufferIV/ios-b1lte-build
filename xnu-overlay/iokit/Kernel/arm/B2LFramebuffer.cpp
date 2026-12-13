@@ -164,18 +164,42 @@ static uint64_t b2l_ring_hash[2][B2L_RING_BANDS];
 static uint64_t
 b2l_band_hash(const uint8_t *p, uint32_t bytesPerRow, uint32_t rows, uint32_t rowBytes)
 {
-	const uint64_t prime = 0x100000001b3ULL;
-	uint64_t a = 0xcbf29ce484222325ULL, b = a ^ 1, c = a ^ 2, d = a ^ 3;
+	uint64_t a = 0x9e3779b97f4a7c15ULL, b = 0xc2b2ae3d27d4eb4fULL, c = 0x165667b19e3779f9ULL, d = 0x27d4eb2f165667c5ULL;
 	for (uint32_t r = 0; r < rows; r++) {
 		const uint64_t *w = (const uint64_t *)(p + (uint64_t)r * bytesPerRow);
-		for (uint32_t i = 0; i < rowBytes / 8; i += 4) {
-			a = (a ^ w[i]) * prime;
-			b = (b ^ w[i + 1]) * prime;
-			c = (c ^ w[i + 2]) * prime;
-			d = (d ^ w[i + 3]) * prime;
+		for (uint32_t i = 0; i < rowBytes / 8; i += 8) {
+			__builtin_prefetch(w + i + 32);
+			a = (((a + w[i]) << 5) | ((a + w[i]) >> 59)) ^ w[i + 4];
+			b = (((b + w[i + 1]) << 5) | ((b + w[i + 1]) >> 59)) ^ w[i + 5];
+			c = (((c + w[i + 2]) << 5) | ((c + w[i + 2]) >> 59)) ^ w[i + 6];
+			d = (((d + w[i + 3]) << 5) | ((d + w[i + 3]) >> 59)) ^ w[i + 7];
 		}
 	}
 	return a ^ ((b << 13) | (b >> 51)) ^ ((c << 29) | (c >> 35)) ^ ((d << 47) | (d >> 17));
+}
+
+static uint32_t b2l_ring_recent;
+static uint64_t b2l_ring_probe[B2L_RING_BANDS];
+
+static void
+b2l_ring_stats(uint64_t hashAbs, uint64_t waitAbs, uint64_t copyAbs, uint32_t copied, uint32_t bands, bool blind)
+{
+	static uint64_t n, h, w, c, bc, blinds;
+	n++;
+	h += hashAbs;
+	w += waitAbs;
+	c += copyAbs;
+	bc += copied;
+	blinds += blind ? 1 : 0;
+	if (n == 300) {
+		uint64_t hn, wn, cn;
+		absolutetime_to_nanoseconds(h, &hn);
+		absolutetime_to_nanoseconds(w, &wn);
+		absolutetime_to_nanoseconds(c, &cn);
+		IOLog("B2L RING: 300 swaps: hash %llu us, latch wait %llu us, copy %llu us per swap, %llu of %u bands copied, %llu whole\n",
+		    hn / 300000, wn / 300000, cn / 300000, bc / 300, bands, blinds);
+		n = h = w = c = bc = blinds = 0;
+	}
 }
 
 static bool
@@ -192,53 +216,63 @@ b2l_ring_present(B2LSurface *s)
 		return false;
 	}
 	uint32_t rowBytes = s->width * 4;
-	uint64_t hashes[B2L_RING_BANDS];
 	uint32_t bands = (s->height + B2L_RING_BAND_ROWS - 1) / B2L_RING_BAND_ROWS;
 	uint64_t t0 = mach_absolute_time();
-	for (uint32_t band = 0; band < bands; band++) {
-		uint32_t y = band * B2L_RING_BAND_ROWS;
-		uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
-		hashes[band] = b2l_band_hash((const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow, s->bytesPerRow,
-		    rows, rowBytes);
-	}
-	uint64_t t1 = mach_absolute_time();
-	b2l_zc_wait_latch();
-	uint64_t t2 = mach_absolute_time();
-	uint32_t copied = 0;
-	for (uint32_t band = 0; band < bands; band++) {
-		if (b2l_ring_valid[back][band] && b2l_ring_hash[back][band] == hashes[band]) {
-			continue;
+	if (b2l_ring_recent * 2 >= bands) {
+		uint32_t moving = 0;
+		for (uint32_t band = 0; band < bands; band++) {
+			uint64_t h = b2l_band_hash((const uint8_t *)src + s->offset + (uint64_t)band * B2L_RING_BAND_ROWS * s->bytesPerRow,
+			    s->bytesPerRow, 1, rowBytes);
+			moving += h != b2l_ring_probe[band];
+			b2l_ring_probe[band] = h;
 		}
-		uint32_t y = band * B2L_RING_BAND_ROWS;
-		uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
-		const uint8_t *from = (const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow;
-		uint8_t *to = (uint8_t *)out + (uint64_t)y * dst->bytesPerRow;
+		b2l_zc_wait_latch();
+		uint64_t t1 = mach_absolute_time();
+		const uint8_t *from = (const uint8_t *)src + s->offset;
 		if (s->bytesPerRow == dst->bytesPerRow) {
-			memcpy(to, from, (size_t)rows * dst->bytesPerRow);
+			memcpy((uint8_t *)out, from, (size_t)s->height * dst->bytesPerRow);
 		} else {
-			for (uint32_t r = 0; r < rows; r++) {
-				memcpy(to + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
+			for (uint32_t r = 0; r < s->height; r++) {
+				memcpy((uint8_t *)out + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
 			}
 		}
-		b2l_ring_hash[back][band] = hashes[band];
-		b2l_ring_valid[back][band] = true;
-		copied++;
-	}
-	uint64_t t3 = mach_absolute_time();
-	static uint64_t n, hashAbs, waitAbs, copyAbs, bandsCopied;
-	n++;
-	hashAbs += t1 - t0;
-	waitAbs += t2 - t1;
-	copyAbs += t3 - t2;
-	bandsCopied += copied;
-	if (n == 300) {
-		uint64_t h, w, c;
-		absolutetime_to_nanoseconds(hashAbs, &h);
-		absolutetime_to_nanoseconds(waitAbs, &w);
-		absolutetime_to_nanoseconds(copyAbs, &c);
-		IOLog("B2L RING: 300 swaps: hash %llu us, latch wait %llu us, copy %llu us per swap, %llu of %u bands copied\n",
-		    h / 300000, w / 300000, c / 300000, bandsCopied / 300, bands);
-		n = hashAbs = waitAbs = copyAbs = bandsCopied = 0;
+		memset(b2l_ring_valid[back], 0, sizeof(b2l_ring_valid[back]));
+		b2l_ring_stats(t1 - t0, 0, mach_absolute_time() - t1, bands, bands, true);
+		b2l_ring_recent = moving * 4 < bands ? 0 : bands;
+	} else {
+		uint64_t hashes[B2L_RING_BANDS];
+		for (uint32_t band = 0; band < bands; band++) {
+			uint32_t y = band * B2L_RING_BAND_ROWS;
+			uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
+			hashes[band] = b2l_band_hash((const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow, s->bytesPerRow,
+			    rows, rowBytes);
+			b2l_ring_probe[band] = 0;
+		}
+		uint64_t t1 = mach_absolute_time();
+		b2l_zc_wait_latch();
+		uint64_t t2 = mach_absolute_time();
+		uint32_t copied = 0;
+		for (uint32_t band = 0; band < bands; band++) {
+			if (b2l_ring_valid[back][band] && b2l_ring_hash[back][band] == hashes[band]) {
+				continue;
+			}
+			uint32_t y = band * B2L_RING_BAND_ROWS;
+			uint32_t rows = s->height - y < B2L_RING_BAND_ROWS ? s->height - y : B2L_RING_BAND_ROWS;
+			const uint8_t *from = (const uint8_t *)src + s->offset + (uint64_t)y * s->bytesPerRow;
+			uint8_t *to = (uint8_t *)out + (uint64_t)y * dst->bytesPerRow;
+			if (s->bytesPerRow == dst->bytesPerRow) {
+				memcpy(to, from, (size_t)rows * dst->bytesPerRow);
+			} else {
+				for (uint32_t r = 0; r < rows; r++) {
+					memcpy(to + (uint64_t)r * dst->bytesPerRow, from + (uint64_t)r * s->bytesPerRow, rowBytes);
+				}
+			}
+			b2l_ring_hash[back][band] = hashes[band];
+			b2l_ring_valid[back][band] = true;
+			copied++;
+		}
+		b2l_ring_stats(t1 - t0, t2 - t1, mach_absolute_time() - t2, copied, bands, false);
+		b2l_ring_recent = copied;
 	}
 	__asm__ volatile("dsb sy" ::: "memory");
 	s->cpuUsed();
@@ -369,7 +403,7 @@ AppleCLCD::start(IOService *provider)
 	/* B1L-0097: backboardd drew into the panel memory itself when given it as the default surface -- every element seen
 	 * appearing one after the other. It gets ordinary memory of the same shape, shown like any other surface. */
 	if (fSurface != NULL && b2l_zc_active() && !fScaled && fLogicalW == fWidth && fLogicalH == fHeight &&
-	    (fWidth * 4) % 32 == 0 && fHeight <= B2L_RING_BANDS * B2L_RING_BAND_ROWS) {
+	    (fWidth * 4) % 64 == 0 && fHeight <= B2L_RING_BANDS * B2L_RING_BAND_ROWS) {
 		for (int i = 0; i < 2; i++) {
 			b2l_ring[i] = b2l_surface_create_memory(fWidth, fHeight, fRowBytes, B2L_FB_FORMAT_BGRA, true);
 		}
