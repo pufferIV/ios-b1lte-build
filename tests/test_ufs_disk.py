@@ -140,7 +140,7 @@ static struct uio make_uio(int64_t offset,int64_t count,unsigned char*data){
 }
 static int media_read(uint64_t lba,uint32_t count,void*out){
  read_calls++;if(fault_call&&read_calls==fault_call)return EIO;
- assert(count>=1&&count*bs<=65536&&lba+count<=256);memcpy(out,image+lba*bs,(size_t)count*bs);return 0;
+ assert(count==1&&lba<256);memcpy(out,image+lba*bs,bs);return 0;
 }
 static int media_write(uint64_t lba,uint32_t count,const void*in){
  write_calls++;if(fault_write_call&&write_calls==fault_write_call)return EIO;
@@ -219,7 +219,7 @@ static void read_tests(void){
  assert(b2l_ufs_read_view(&b2l_reader,4096,4096,4097,1,0,out,&done)==EINVAL);
  assert(!b2l_ufs_read_view(&b2l_reader,4096,4096,4096,1,0,out,&done)&&done==0);
  assert(!b2l_ufs_read_view(&b2l_reader,4096,4096,4090,100,0,out,&done)&&done==6&&!memcmp(out,image+8186,6));
- before=read_calls;fault_call=before+1;assert(b2l_ufs_read_view(&b2l_reader,0,sizeof(image),0,8192,0,out,&done)==EIO&&done==0);
+ before=read_calls;fault_call=before+2;assert(b2l_ufs_read_view(&b2l_reader,0,sizeof(image),0,8192,0,out,&done)==EIO&&done==4096);
  fault_call=0;assert(b2l_ufs_read_bytes(&b2l_reader,0,1,NULL,&done)==EINVAL);
 }
 static void write_view_tests(void){
@@ -265,7 +265,7 @@ static void strategy_tests(void){
  b=(struct buf){.dev=1,.count=512,.flags=B_READ,.blkno=16,.data=out};b2l_strategy(&b);assert(!b.error&&b.resid==512);
  b=(struct buf){.dev=1,.count=512,.flags=B_READ,.blkno=17,.data=out};b2l_strategy(&b);assert(b.error==EINVAL&&b.resid==512);
  map_error=ENOMEM;b=(struct buf){.dev=1,.count=512,.flags=B_READ,.data=out};b2l_strategy(&b);assert(b.error==ENOMEM&&!b.mapped&&!held);map_error=0;
- fault_call=read_calls+1;b=(struct buf){.dev=1,.count=8192,.flags=B_READ,.data=out};b2l_strategy(&b);assert(b.error==EIO&&b.resid==8192&&!b.mapped&&!held);fault_call=0;
+ fault_call=read_calls+2;b=(struct buf){.dev=1,.count=8192,.flags=B_READ,.data=out};b2l_strategy(&b);assert(b.error==EIO&&b.resid==4096&&!b.mapped&&!held);fault_call=0;
  assert(b2l_open(1,FWRITE,0,NULL)==EROFS&&b2l_open(999,0,0,NULL)==ENXIO&&!b2l_open(1,0,0,NULL));
  assert(b2l_write(1,NULL,0)==EROFS);
  uint64_t value=99;assert(!b2l_ioctl_common(1,DKIOCISWRITABLE,(void*)&value,0)&&value==0);

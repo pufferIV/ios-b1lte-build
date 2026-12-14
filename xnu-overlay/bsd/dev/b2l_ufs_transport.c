@@ -26,7 +26,6 @@ static struct {
     uint64_t dma_pa;
     struct b2l_ufs_io io;
     struct b2l_ufs_geometry geometry;
-    uint32_t sync_len;
     int initialized,error,poisoned,write_reported;
 } host;
 
@@ -46,8 +45,8 @@ static void native_sync(void *unused,int completed)
 {
     (void)unused;
     /* No dirty CPU accesses to these lines between the two synchronizations. */
-    if(completed)FlushPoC_DcacheRegion(host.dma,host.sync_len);
-    else CleanPoC_DcacheRegion(host.dma,host.sync_len);
+    if(completed)FlushPoC_DcacheRegion(host.dma,B2L_UFS_DMA_SIZE);
+    else CleanPoC_DcacheRegion(host.dma,B2L_UFS_DMA_SIZE);
     __builtin_arm_dsb(0xf);
 }
 static int to_errno(int error)
@@ -69,8 +68,6 @@ static int command(const uint8_t cdb[16],uint32_t bytes,const void *data_out)
     error=b2l_ufs_build_command(tr,ucd,host.dma_pa+B2L_UFS_UCD_OFFSET,
         host.dma_pa+B2L_UFS_DATA_OFFSET,(uint8_t)host.geometry.lun,0,cdb,bytes,data_out!=NULL);
     if(error)return error;
-    host.sync_len=(B2L_UFS_DATA_OFFSET+bytes+63U)&~63U;
-    if(host.sync_len>B2L_UFS_DMA_SIZE)host.sync_len=B2L_UFS_DMA_SIZE;
     if(data_out)memcpy((void *)(host.dma+B2L_UFS_DATA_OFFSET),data_out,bytes);
     else b2l_ufs_zero((void *)(host.dma+B2L_UFS_DATA_OFFSET),bytes);
     vs_write(0x40,0xffffffffU); /* SCSI nexus, preserving existing vendor format. */
@@ -194,7 +191,6 @@ int b2l_ufs_transport_init(struct b2l_ufs_geometry *out)
     host.io=(struct b2l_ufs_io){NULL,native_read,native_write,native_clock,native_pause,native_sync,0};
     nanoseconds_to_absolutetime(5ULL*NSEC_PER_SEC,&host.io.timeout_ticks);
     if(!host.io.timeout_ticks) { error=EIO;goto done; }
-    host.sync_len=B2L_UFS_DMA_SIZE;
     error=takeover();if(!error)error=geometry();
     if(!error)printf("B2L UFS: native LUN %u block=%u capacity=%llu blocks; writes restricted by SYSTEM adapter\n",
         host.geometry.lun,host.geometry.block_size,host.geometry.block_count);

@@ -69,19 +69,6 @@ b2l_ufs_read_bytes(struct b2l_ufs_reader *r, uint64_t offset, size_t count,
 		uint64_t pos = offset + *done;
 		size_t within = (size_t)(pos % r->block_size);
 		size_t n = r->block_size - within;
-		if (!within && count - *done >= r->block_size) {
-			size_t bytes = count - *done;
-			if (bytes > B2L_UFS_MAX_IO_BYTES) {
-				bytes = B2L_UFS_MAX_IO_BYTES;
-			}
-			uint32_t blocks = (uint32_t)(bytes / r->block_size);
-			error = r->read(pos / r->block_size, blocks, (unsigned char *)out + *done);
-			if (error) {
-				return error;
-			}
-			*done += (size_t)blocks * r->block_size;
-			continue;
-		}
 		if (n > count - *done) {
 			n = count - *done;
 		}
