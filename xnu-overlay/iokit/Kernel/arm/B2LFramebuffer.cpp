@@ -413,9 +413,6 @@ AppleCLCD::start(IOService *provider)
 			OSSafeReleaseNULL(b2l_ring[1]);
 		}
 		memset(b2l_ring_valid, 0, sizeof(b2l_ring_valid));
-		for (int i = 0; b2l_ring_on && i < B2L_RING_COPY_WORKERS; i++) {
-			b2l_ring_calls[i] = thread_call_allocate(b2l_ring_copy_call, NULL);
-		}
 		IOLog("B2L FB: scan-out ring %s\n", b2l_ring_on ? "on" : "unavailable");
 	}
 	fClientSurface = fSurface != NULL ? b2l_surface_create_memory(fLogicalW, fLogicalH, fRowBytes, B2L_FB_FORMAT_BGRA,
