@@ -94,6 +94,8 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <pthread.h>   /* B2L (B1L-0109) */
+#include <stdbool.h>
+#include <stdint.h>
 #define B2L_QUIET 1   /* B2L (B1L-0110): the repeated diagnostic lines (blend, vertex descriptor, B2L fc) off */
 #include <IOKit/IOKitLib.h>
 #include <IOSurface/IOSurfaceRef.h>   /* B2L (B1L-0132) */
@@ -3744,6 +3746,11 @@ b2l_txl_say(uint64_t now)
 
 @end
 
+static unsigned b2l_metal_pixel_bytes(unsigned format);
+static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
+                                           size_t bytes_per_row, size_t width,
+                                           size_t height, unsigned bytes_per_pixel);
+
 @implementation HakiosMetalBuffer
 
 + (void)load
@@ -3767,6 +3774,11 @@ b2l_txl_say(uint64_t now)
 	if (self == nil) {
 		return nil;
 	}
+	if (length == 0) {
+		rw_print("a zero-length Metal buffer is refused for %s\\n", getprogname());
+		[self release];
+		return nil;
+	}
 
 	/* Two ways to the same kernel. When the compiler library is loaded, the memory comes
 	 * from Mesa, because only such a buffer can be handed to a dispatch; without it the
@@ -3785,6 +3797,16 @@ b2l_txl_say(uint64_t now)
 		_owner = device;
 		_length = length;
 		_contents = mesa.buffer_map(_mesa);
+		if (_contents == NULL) {
+			rw_print("Mesa allocated a %lu-byte Metal buffer for %s but could not map it; refusing the buffer\\n",
+			         (unsigned long)length, getprogname());
+			mesa.buffer_destroy(_mesa);
+			_mesa = NULL;
+			_owner = nil;
+			_length = 0;
+			[self release];
+			return nil;
+		}
 		return self;
 	}
 	if (gpu == IO_OBJECT_NULL || length == 0) {
@@ -3822,8 +3844,23 @@ b2l_txl_say(uint64_t now)
 	if (IOConnectMapMemory64(gpu, _handle, mach_task_self(), &address, &mapped,
 				 kIOMapAnywhere) == KERN_SUCCESS) {
 		_contents = (void *)(uintptr_t)address;
-	} else {
-		rw_print("buffer %u is allocated but could not be mapped\n", _handle);
+	}
+	if (_contents == NULL || mapped < length) {
+		rw_print("buffer %u (%lu bytes) for %s has no complete CPU mapping; refusing it\\n",
+		         _handle, (unsigned long)length, getprogname());
+		if (_contents != NULL) {
+			IOConnectUnmapMemory64(_gpu, _handle, mach_task_self(), address);
+			_contents = NULL;
+		}
+		struct gem_close close_request = { .handle = _handle, .pad = 0 };
+		size_t close_size = sizeof(close_request);
+		(void)IOConnectCallStructMethod(_gpu, kDrmGemClose, &close_request,
+		                                sizeof(close_request), &close_request, &close_size);
+		_handle = 0;
+		_length = 0;
+		_gpu = IO_OBJECT_NULL;
+		[self release];
+		return nil;
 	}
 	return self;
 }
@@ -3999,8 +4036,9 @@ b2l_txl_say(uint64_t now)
 	void *base = [self contents];
 	id t;
 
+	unsigned pixel_bytes = b2l_metal_pixel_bytes((unsigned)[descriptor pixelFormat]);
 	if (base == NULL || [descriptor textureType] != MTLTextureType2D || [descriptor mipmapLevelCount] > 1 ||
-	    w == 0 || h == 0 || bytesPerRow == 0 || offset + bytesPerRow * (h - 1) > [self length]) {
+	    !b2l_buffer_texture_range_valid([self length], offset, bytesPerRow, w, h, pixel_bytes)) {
 		RW_AGAIN("B2L BUFTEX: refused %lux%lu format %lu type %lu at offset %lu, %lu bytes a row, of a %lu-byte "
 			 "buffer\n", (unsigned long)w, (unsigned long)h, (unsigned long)[descriptor pixelFormat],
 			 (unsigned long)[descriptor textureType], (unsigned long)offset, (unsigned long)bytesPerRow,
@@ -4050,6 +4088,23 @@ b2l_texture_take_stale(id texture)
  * a short one by name, so this is here to say the two numbers side by side, and to know how
  * many bytes of the caller's memory belong to a region at all. Zero is "not in the table",
  * which is honest and not a guess. The formats named are the ones this port has seen. */
+static bool
+b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
+                               size_t bytes_per_row, size_t width,
+                               size_t height, unsigned bytes_per_pixel)
+{
+	if (buffer_length == 0 || bytes_per_row == 0 || width == 0 || height == 0 ||
+	    bytes_per_pixel == 0 || width > SIZE_MAX / bytes_per_pixel || offset > buffer_length) {
+		return false;
+	}
+	size_t row_bytes = width * bytes_per_pixel;
+	if (bytes_per_row < row_bytes || height - 1 > (SIZE_MAX - offset) / bytes_per_row) {
+		return false;
+	}
+	size_t last_row = offset + (height - 1) * bytes_per_row;
+	return last_row <= buffer_length && row_bytes <= buffer_length - last_row;
+}
+
 static unsigned
 b2l_metal_pixel_bytes(unsigned format)
 {
