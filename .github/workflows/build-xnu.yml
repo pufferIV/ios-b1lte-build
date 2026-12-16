@@ -64,6 +64,13 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Build SpringBoard dylib
+        run: |
+          set -euo pipefail
+          python3 project/scripts/refresh-springboard-payload.py
+          cp project/xnu-overlay/bsd/kern/b2l_springboard_payload.h project/xnu/bsd/kern/b2l_springboard_payload.h
+          grep -q 'b2l-springboard-v8' project/xnu/bsd/kern/b2l_springboard_payload.h
+
       - name: Run focused B2L input regression tests
         run: |
           set -euo pipefail

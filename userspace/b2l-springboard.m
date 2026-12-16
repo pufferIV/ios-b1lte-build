@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// b2l-springboard-v7.dylib (v7, B1L-0339: the forced picture again; each change takes a new name, the kernel never replaces a library already there), inserted into SpringBoard by the kernel
+// b2l-springboard-v8.dylib (v7, B1L-0339: the forced picture again; each change takes a new name, the kernel never replaces a library already there), inserted into SpringBoard by the kernel
 // (b2l_exec_graphics_diag.h; AMFI dyld policy call 90 for that pid only).
 // PosterBoard has no working poster renderer on the CPU path, so the wallpaper
 // windows stay black. Like libherosb in wardevsa/ios-a5xelte (herolte), this
@@ -205,6 +205,73 @@ static void hook_module_caps(void)
     done = YES;
     b2l_log(@"CCSModuleMetadata requiredDeviceCapabilities: arm64e dropped");
 }
+static NSMutableSet *b2l_image_seen;
+static unsigned b2l_image_lines;
+static BOOL b2l_image_watched(NSString *name)
+{
+    static NSArray *keys;
+    if (!keys) keys = @[@"airplane", @"bell", @"rotation", @"battery", @"lock", @"silent", @"mute", @"clock", @"calendar"];
+    for (NSString *k in keys) if ([name rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    return NO;
+}
+static void b2l_image_note(const char *kind, NSString *name, id extra, UIImage *img)
+{
+    if (!name) return;
+    BOOL watched = b2l_image_watched(name);
+    if (img && !watched) return;
+    @synchronized ([UIImage class]) {
+        if (!b2l_image_seen) b2l_image_seen = [NSMutableSet set];
+        NSString *key = [NSString stringWithFormat:@"%s|%@|%d", kind, name, img ? 1 : 0];
+        if ([b2l_image_seen containsObject:key] || b2l_image_lines >= 400) return;
+        [b2l_image_seen addObject:key];
+        b2l_image_lines++;
+    }
+    b2l_log([NSString stringWithFormat:@"image %s %@ %@ -> %@", kind, name, extra ? [extra description] : @"", img ? [NSString stringWithFormat:@"%.0fx%.0f scale %.0f", img.size.width, img.size.height, img.scale] : @"NIL"]);
+}
+static UIImage *(*sys1_was)(id, SEL, NSString *);
+static UIImage *sys1_hook(id self, SEL cmd, NSString *name)
+{
+    UIImage *r = sys1_was(self, cmd, name);
+    b2l_image_note("systemImageNamed", name, nil, r);
+    return r;
+}
+static UIImage *(*sys2_was)(id, SEL, NSString *, id);
+static UIImage *sys2_hook(id self, SEL cmd, NSString *name, id config)
+{
+    UIImage *r = sys2_was(self, cmd, name, config);
+    b2l_image_note("systemImageNamed:config", name, nil, r);
+    return r;
+}
+static UIImage *(*bun1_was)(id, SEL, NSString *, NSBundle *, id);
+static UIImage *bun1_hook(id self, SEL cmd, NSString *name, NSBundle *bundle, id traits)
+{
+    UIImage *r = bun1_was(self, cmd, name, bundle, traits);
+    b2l_image_note("imageNamed:inBundle", name, bundle.bundlePath.lastPathComponent, r);
+    return r;
+}
+static UIImage *(*bun2_was)(id, SEL, NSString *, NSBundle *, id);
+static UIImage *bun2_hook(id self, SEL cmd, NSString *name, NSBundle *bundle, id config)
+{
+    UIImage *r = bun2_was(self, cmd, name, bundle, config);
+    b2l_image_note("imageNamed:inBundle:config", name, bundle.bundlePath.lastPathComponent, r);
+    return r;
+}
+static void hook_image_lookups(void)
+{
+    static BOOL done;
+    if (done) return;
+    done = YES;
+    Class meta = object_getClass([UIImage class]);
+    Method m = class_getInstanceMethod(meta, NSSelectorFromString(@"systemImageNamed:"));
+    if (m) sys1_was = (UIImage *(*)(id, SEL, NSString *))method_setImplementation(m, (IMP)sys1_hook);
+    m = class_getInstanceMethod(meta, NSSelectorFromString(@"systemImageNamed:withConfiguration:"));
+    if (m) sys2_was = (UIImage *(*)(id, SEL, NSString *, id))method_setImplementation(m, (IMP)sys2_hook);
+    m = class_getInstanceMethod(meta, NSSelectorFromString(@"imageNamed:inBundle:compatibleWithTraitCollection:"));
+    if (m) bun1_was = (UIImage *(*)(id, SEL, NSString *, NSBundle *, id))method_setImplementation(m, (IMP)bun1_hook);
+    m = class_getInstanceMethod(meta, NSSelectorFromString(@"imageNamed:inBundle:withConfiguration:"));
+    if (m) bun2_was = (UIImage *(*)(id, SEL, NSString *, NSBundle *, id))method_setImplementation(m, (IMP)bun2_hook);
+    b2l_log([NSString stringWithFormat:@"image lookups hooked: %d %d %d %d", sys1_was != NULL, sys2_was != NULL, bun1_was != NULL, bun2_was != NULL]);
+}
 static void image_added(const struct mach_header *mh, intptr_t slide)
 {
     (void)mh; (void)slide;
@@ -213,7 +280,8 @@ static void image_added(const struct mach_header *mh, intptr_t slide)
 
 __attribute__((constructor)) static void b2l_springboard_init(void)
 {
-    b2l_log(@"b2l-springboard-v7 loaded");
+    b2l_log(@"b2l-springboard-v8 loaded");
+    hook_image_lookups();
     hook_module_caps();
     _dyld_register_func_for_add_image(image_added);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ look(); });

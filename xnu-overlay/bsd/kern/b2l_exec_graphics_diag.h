@@ -56,13 +56,13 @@ b2l_exec_render_env(struct image_params *imgp, int pointer_size)
 	return 0;
 }
 
-/* B1L-0026: b2l-springboard-v7.dylib in SpringBoard (blue placeholder behind
+/* B1L-0026: b2l-springboard-v8.dylib in SpringBoard (blue placeholder behind
  * the wallpaper windows; userspace/b2l-springboard.m), the way ios-a5xelte
  * herolte inserts libherosb. dyld honours DYLD_INSERT_LIBRARIES only when the
  * AMFI policy answers call 90 for this pid (b2l_amfi_constraint.h).
  * Kill switch: boot-arg b2l_sb_inject=0. */
 #define B2L_SB_PATH "/System/Library/CoreServices/SpringBoard.app/SpringBoard"
-#define B2L_SB_LIB  "/usr/local/lib/b2l-springboard-v7.dylib"
+#define B2L_SB_LIB  "/usr/local/lib/b2l-springboard-v8.dylib"
 int b2l_sb_dyld_pid = -1;
 int b2l_bb_dyld_pid = -1;      /* B1L-0031: backboardd given the EAGL bridge */
 #define B2L_BB_PATH "/usr/libexec/backboardd"
