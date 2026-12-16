@@ -37,6 +37,9 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --sdk iphoneos -f clang
 
+      - name: Test Metal buffer-backed texture bounds
+        run: python3 project/tests/test-metal-buffer-texture.py
+
       - name: Install build tools
         run: |
           set -euxo pipefail
