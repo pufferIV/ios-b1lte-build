@@ -3,7 +3,7 @@ name: Build B2L XNU kernel
 
 on:
   push:
-    branches: [s10plus-port]
+    branches: [s10plus-port, beyond2lte-port]
     paths:
       - ".github/workflows/build-xnu.yml"
   workflow_dispatch:
