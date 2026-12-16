@@ -39,7 +39,6 @@ static unsigned atomic32_calls, atomic32_fail_at;
 static uint64_t host_ticks;
 static uint64_t mach_absolute_time(void){return __atomic_add_fetch(&host_ticks,1,__ATOMIC_RELAXED);}
 static unsigned region_queries;
-static unsigned saved_reg_reads, saved_reg_writes;
 static int region_error;
 static bool leaf_is_submap, lookup_entry_missing;
 static int iterator_error;
@@ -56,12 +55,12 @@ static bool is_saved_state64(arm_saved_state_t*s){return s->user64;}
 static uint32_t get_saved_state_cpsr(arm_saved_state_t*s){return s->cpsr;}
 static void mask_user_saved_state_cpsr(arm_saved_state_t*s,uint32_t set,uint32_t clear){assert(!((set|clear)&0x0fffffffu));s->cpsr=(s->cpsr|set)&~clear;}
 static uint64_t b2l_host_fp[32];
-static uint64_t get_saved_state_reg(arm_saved_state_t*s,unsigned i){assert(i<29);++saved_reg_reads;return s->x[i];}
+static uint64_t get_saved_state_reg(arm_saved_state_t*s,unsigned i){assert(i<29);return s->x[i];}
 static uint64_t get_saved_state_fp(arm_saved_state_t*s){return s->fp;}
 static uint64_t get_saved_state_lr(arm_saved_state_t*s){return s->lr;}
 static uint64_t get_saved_state_sp(arm_saved_state_t*s){return s->sp;}
 static uint64_t get_saved_state_pc(arm_saved_state_t*s){return s->pc;}
-static void set_user_saved_state_reg(arm_saved_state_t*s,unsigned i,uint64_t v){assert(i<29);++saved_reg_writes;s->x[i]=v;}
+static void set_user_saved_state_reg(arm_saved_state_t*s,unsigned i,uint64_t v){assert(i<29);s->x[i]=v;}
 static void set_saved_state_fp(arm_saved_state_t*s,uint64_t v){s->fp=v;}
 static void set_user_saved_state_lr(arm_saved_state_t*s,uint64_t v){s->lr=v;}
 static void set_saved_state_sp(arm_saved_state_t*s,uint64_t v){s->sp=v;}
@@ -113,29 +112,6 @@ static void expected_step(arm_saved_state_t *s,uint32_t op){
  uint64_t v=a^((b>>32)|(b<<32)); /* decoder ABI v2 */
  if(rd==29)s->fp=v;else if(rd==30)s->lr=v;else if(rd<29)s->x[rd]=v;
  s->pc+=4;
-}
-static void pacga_fast_tests(void){
- pair_flag=0;b2l_compat_init();assert(!b2l_compat_pair);
- uint64_t rnd=UINT64_C(0x91e10da5c79e7b1d);
- for(unsigned i=0;i<4096;i++){
-  rnd=rnd*UINT64_C(6364136223846793005)+UINT64_C(1442695040888963407);
-  uint32_t op=pacga_word(rnd&31,(rnd>>5)&31,(rnd>>10)&31);
-  arm_saved_state_t s=initial();s.pc=0x1000+(i&15)*4;
-  for(unsigned r=0;r<29;r++)s.x[r]^=(rnd>>(r&31))+(uint64_t)r*UINT64_C(0x100000001b3);
-  s.fp^=rnd;s.lr^=(rnd<<17);s.sp^=rnd&~UINT64_C(15);
-  arm_saved_state_t want=s;expected_step(&want,op);
-  saved_reg_reads=saved_reg_writes=0;
-  assert(b2l_arm64e_compat_emulate(&s,op));
-  assert(!memcmp(&s,&want,sizeof(s)));
-  /* At most two operand reads and one destination write: no 29-register copy. */
-  assert(saved_reg_reads<=2&&saved_reg_writes<=1);
- }
- /* Both the trapped PC and the resulting PC remain checked before state changes. */
- {arm_saved_state_t s=initial(),old;s.pc=MACH_VM_MAX_ADDRESS-4;old=s;
-  assert(!b2l_arm64e_compat_emulate(&s,pacga_word(0,1,2)));assert(!memcmp(&s,&old,sizeof(s)));}
- {arm_saved_state_t s=initial(),old;s.pc|=2;old=s;
-  assert(!b2l_arm64e_compat_emulate(&s,pacga_word(0,1,2)));assert(!memcmp(&s,&old,sizeof(s)));}
- puts("PACGA direct wrapper fast path: 4096 register aliases, SP/XZR, FP/LR, exact state, bounded register traffic and PC guards PASS");
 }
 static void pair_tests(void){
  uint32_t first=0x9aca3108,second=0x9ac83008,third=pacga_word(1,0,2);
@@ -268,7 +244,6 @@ int main(void){
  assert(b2l_compat_read_acquire(0x2001,2,&out,NULL));assert(b2l_compat_read_acquire(0x2000,0,&out,NULL));
  assert(!b2l_user_range(0,4)&&!b2l_user_range(UINT64_MAX-1,8)&&!b2l_user_range(MACH_VM_MAX_ADDRESS,4));
  copy_fault=true;assert(b2l_compat_read_acquire(0x2000,8,&out,NULL));copy_fault=false;
- pacga_fast_tests();
  pair_tests();
  assert(!map_locked&&map_locks==map_unlocks);
 #if B2L_ARM64E_DIAG

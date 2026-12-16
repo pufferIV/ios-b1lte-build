@@ -411,46 +411,6 @@ b2l_arm64e_compat_emulate(arm_saved_state_t *state, uint32_t instruction)
     operations.opaque = &measurement;
     if (!b2l_compat_fastcheck) operations.validate_pc = b2l_compat_validate_pc;
 #endif
-    /*
-     * PACGA is the dominant observed ARM64e trap family on this port. ABI v2
-     * defines it as EOR Xd, Xn, Xm, ROR #32, so it needs no memory access,
-     * key lookup, or full register-context snapshot. Update only its
-     * destination and PC. Keep the general decoder for paired mode.
-     */
-    if (!b2l_compat_pair && b2l_compat_is_pacga(instruction)) {
-        const uint64_t pc = get_saved_state_pc(state);
-        if (pc > UINT64_MAX - 4u ||
-            operations.validate_pc(pc, operations.opaque) ||
-            operations.validate_pc(pc + 4u, operations.opaque))
-            return false;
-        const unsigned rn = (instruction >> 5) & 31u;
-        const unsigned rm = (instruction >> 16) & 31u;
-        const unsigned rd = instruction & 31u;
-        const uint64_t lhs = rn == 31u ? 0 :
-            rn == 29u ? get_saved_state_fp(state) :
-            rn == 30u ? get_saved_state_lr(state) : get_saved_state_reg(state, rn);
-        const uint64_t rhs = rm == 31u ? get_saved_state_sp(state) :
-            rm == 29u ? get_saved_state_fp(state) :
-            rm == 30u ? get_saved_state_lr(state) : get_saved_state_reg(state, rm);
-        const uint64_t value = lhs ^ ((rhs >> 32) | (rhs << 32));
-#ifndef B2L_COMPAT_HOST_TEST
-        b2l_native_cache_observe(pc, instruction);
-#endif
-        if (rd < 29u) set_user_saved_state_reg(state, rd, value);
-        else if (rd == 29u) set_saved_state_fp(state, value);
-        else if (rd == 30u) set_user_saved_state_lr(state, value);
-        set_user_saved_state_pc(state, pc + 4u);
-#if B2L_ARM64E_DIAG
-        __atomic_fetch_add(&b2l_compat_telemetry[1], 1, __ATOMIC_RELAXED);
-        if (measurement.sample) {
-            __atomic_fetch_add(&b2l_compat_perf[0], 1, __ATOMIC_RELAXED);
-            __atomic_fetch_add(&b2l_compat_perf[1], mach_absolute_time() - began, __ATOMIC_RELAXED);
-            __atomic_fetch_add(&b2l_compat_perf[2], measurement.vm_ticks, __ATOMIC_RELAXED);
-        }
-#endif
-        return true;
-    }
-
     struct b2l_compat_ctx context = {0};
     for (unsigned i = 0; i < 29; ++i) context.x[i] = get_saved_state_reg(state, i);
     context.x[29] = get_saved_state_fp(state);
