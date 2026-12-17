@@ -3923,8 +3923,11 @@ static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
 	vm_region_basic_info_data_64_t vi;
 	mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
 	mach_port_t obj = MACH_PORT_NULL;
+	NSUInteger length = _b2lNoCopyLength;
+	kern_return_t kr;
 
-	if (_b2lNoCopySource == NULL || _contents == NULL) {
+	if (_b2lNoCopySource == NULL || _contents == NULL ||
+	    length == 0 || length > _length || source > UINTPTR_MAX - length) {
 		return;
 	}
 	/*
@@ -3933,27 +3936,35 @@ static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
 	 * remap their source before the next sample. Never let a stale source pointer
 	 * turn a widget/icon refresh into a process-wide SIGSEGV.
 	 */
-	if (source > UINTPTR_MAX - _length ||
-	    vm_region_64(mach_task_self(), &at, &sz, VM_REGION_BASIC_INFO_64,
-			 (vm_region_info_t)&vi, &cnt, &obj) != KERN_SUCCESS ||
-	    at > source || at > UINTPTR_MAX - sz || at + sz < source + _length ||
-	    !(vi.protection & VM_PROT_READ)) {
+	kr = vm_region_64(mach_task_self(), &at, &sz, VM_REGION_BASIC_INFO_64,
+			  (vm_region_info_t)&vi, &cnt, &obj);
+	BOOL readable = kr == KERN_SUCCESS && at <= source &&
+		at <= UINTPTR_MAX - sz && at + sz >= source + length &&
+		(vi.protection & VM_PROT_READ);
+	if (obj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), obj);
+	}
+	if (!readable) {
 		RW_AGAIN("B2L NOCOPY: source %p (%lu bytes) is no longer mapped readable; "
-			 "keeping the last valid buffer contents\n",
-			 _b2lNoCopySource, (unsigned long)_length);
+			 "keeping the last valid buffer contents\\n",
+			 _b2lNoCopySource, (unsigned long)length);
 		return;
 	}
-	memcpy(_contents, _b2lNoCopySource, _length);
+	memcpy(_contents, _b2lNoCopySource, length);
 }
 - (void)hakiosSyncOut
 {
-	vm_address_t at = (vm_address_t)(uintptr_t)_b2lNoCopySource;
+	vm_address_t source = (vm_address_t)(uintptr_t)_b2lNoCopySource;
+	vm_address_t at = source;
 	vm_size_t sz = 0;
 	vm_region_basic_info_data_64_t vi;
 	mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
 	mach_port_t obj = MACH_PORT_NULL;
+	NSUInteger length = _b2lNoCopyLength;
+	kern_return_t kr;
 
-	if (_b2lNoCopySource == NULL || _contents == NULL) {
+	if (_b2lNoCopySource == NULL || _contents == NULL ||
+	    length == 0 || length > _length || source > UINTPTR_MAX - length) {
 		return;
 	}
 	/* B2L (B1L-0238): SpringBoard died in this memcpy in B1L-0237 (EXC_BAD_ACCESS at a page the caller had let go
@@ -3962,14 +3973,20 @@ static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
 	if ([self retainCount] <= 1) {
 		return;
 	}
-	if (vm_region_64(mach_task_self(), &at, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&vi, &cnt, &obj) !=
-	    KERN_SUCCESS || at > (vm_address_t)(uintptr_t)_b2lNoCopySource ||
-	    at + sz < (vm_address_t)(uintptr_t)_b2lNoCopySource + _length || !(vi.protection & VM_PROT_WRITE)) {
-		RW_AGAIN("B2L WRITEBACK: the caller's %lu bytes at %p are no longer mapped writable: not written\n",
-			 (unsigned long)_length, _b2lNoCopySource);
+	kr = vm_region_64(mach_task_self(), &at, &sz, VM_REGION_BASIC_INFO_64,
+			  (vm_region_info_t)&vi, &cnt, &obj);
+	BOOL writable = kr == KERN_SUCCESS && at <= source &&
+		at <= UINTPTR_MAX - sz && at + sz >= source + length &&
+		(vi.protection & VM_PROT_WRITE);
+	if (obj != MACH_PORT_NULL) {
+		mach_port_deallocate(mach_task_self(), obj);
+	}
+	if (!writable) {
+		RW_AGAIN("B2L WRITEBACK: the caller's %lu bytes at %p are no longer mapped writable: not written\\n",
+			 (unsigned long)length, _b2lNoCopySource);
 		return;
 	}
-	memcpy(_b2lNoCopySource, _contents, _length);
+	memcpy(_b2lNoCopySource, _contents, length);
 }
 - (NSUInteger)length        { return _length; }
 - (id)device                { return _owner; }
