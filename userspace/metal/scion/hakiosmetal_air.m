@@ -3917,9 +3917,33 @@ static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
 - (BOOL)hakiosIsNoCopy { return _b2lNoCopySource != NULL; }
 - (void)hakiosSyncIn
 {
-	if (_b2lNoCopySource != NULL && _contents != NULL) {
-		memcpy(_contents, _b2lNoCopySource, _length);
+	vm_address_t source = (vm_address_t)(uintptr_t)_b2lNoCopySource;
+	vm_address_t at = source;
+	vm_size_t sz = 0;
+	vm_region_basic_info_data_64_t vi;
+	mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+	mach_port_t obj = MACH_PORT_NULL;
+
+	if (_b2lNoCopySource == NULL || _contents == NULL) {
+		return;
 	}
+	/*
+	 * RenderBox's no-copy buffers are mirrored into GEM memory before a draw. The
+	 * caller's deallocator is retained, but some framework paths invalidate or
+	 * remap their source before the next sample. Never let a stale source pointer
+	 * turn a widget/icon refresh into a process-wide SIGSEGV.
+	 */
+	if (source > UINTPTR_MAX - _length ||
+	    vm_region_64(mach_task_self(), &at, &sz, VM_REGION_BASIC_INFO_64,
+			 (vm_region_info_t)&vi, &cnt, &obj) != KERN_SUCCESS ||
+	    at > source || at > UINTPTR_MAX - sz || at + sz < source + _length ||
+	    !(vi.protection & VM_PROT_READ)) {
+		RW_AGAIN("B2L NOCOPY: source %p (%lu bytes) is no longer mapped readable; "
+			 "keeping the last valid buffer contents\n",
+			 _b2lNoCopySource, (unsigned long)_length);
+		return;
+	}
+	memcpy(_contents, _b2lNoCopySource, _length);
 }
 - (void)hakiosSyncOut
 {
