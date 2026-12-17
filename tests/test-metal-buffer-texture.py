@@ -57,7 +57,10 @@ int main(void)
     CHECK(b2l_metal_pixel_bytes(10) == 1);   /* R8Unorm */
     CHECK(b2l_metal_pixel_bytes(30) == 2);   /* LA08 */
     CHECK(b2l_metal_pixel_bytes(80) == 4);   /* BGRA8 */
-    CHECK(b2l_metal_pixel_bytes(50) == 8);   /* RGBA16 */
+    CHECK(b2l_metal_pixel_bytes(115) == 8);
+    CHECK(b2l_metal_pixel_bytes(55) == 4);
+    CHECK(b2l_metal_pixel_bytes(105) == 8);
+    CHECK(b2l_metal_pixel_bytes(125) == 16);
     CHECK(b2l_metal_pixel_bytes(0) == 0);
     CHECK(b2l_metal_pixel_bytes(999) == 0);
 
