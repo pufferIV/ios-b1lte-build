@@ -4112,16 +4112,18 @@ b2l_metal_pixel_bytes(unsigned format)
 	case 1: case 10: case 11: case 12: case 13: case 14:
 		return 1;
 	case 20: case 22: case 23: case 24: case 25: case 30: case 31: case 32:
-	case 33: case 34:
+	case 33: case 34: case 40: case 41: case 42: case 43:
 		return 2;
-	case 40: case 41: case 42: case 45: case 46: case 47: case 48: case 49:
-	case 60: case 62: case 63: case 65: case 66: case 70: case 71: case 72:
-	case 73: case 75: case 76: case 80: case 81: case 90: case 94:
-	case 103: case 104: case 105: case 550: case 551: case 552: case 553:
-	case 554: case 555:
+	case 53: case 54: case 55: case 60: case 62: case 63: case 64: case 65:
+	case 70: case 71: case 72: case 73: case 74: case 80: case 81: case 90:
+	case 91: case 92: case 93: case 94: case 550: case 551: case 552:
+	case 553: case 554: case 555:
 		return 4;
-	case 50: case 51: case 52: case 115: case 125:
+	case 103: case 104: case 105: case 110: case 112: case 113: case 114:
+	case 115:
 		return 8;
+	case 123: case 124: case 125:
+		return 16;
 	default:
 		return 0;
 	}
