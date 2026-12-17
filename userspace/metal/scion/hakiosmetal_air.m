@@ -3946,7 +3946,7 @@ static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
 	}
 	if (!readable) {
 		RW_AGAIN("B2L NOCOPY: source %p (%lu bytes) is no longer mapped readable; "
-			 "keeping the last valid buffer contents\\n",
+			 "keeping the last valid buffer contents\n",
 			 _b2lNoCopySource, (unsigned long)length);
 		return;
 	}
@@ -3982,7 +3982,7 @@ static bool b2l_buffer_texture_range_valid(size_t buffer_length, size_t offset,
 		mach_port_deallocate(mach_task_self(), obj);
 	}
 	if (!writable) {
-		RW_AGAIN("B2L WRITEBACK: the caller's %lu bytes at %p are no longer mapped writable: not written\\n",
+		RW_AGAIN("B2L WRITEBACK: the caller's %lu bytes at %p are no longer mapped writable: not written\n",
 			 (unsigned long)length, _b2lNoCopySource);
 		return;
 	}
