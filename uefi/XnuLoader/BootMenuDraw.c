@@ -146,7 +146,7 @@ void b2l_menu_render(uint32_t *pixels, uint32_t stride, uint32_t width, uint32_t
     y += (int)ICON_IOS26_BIG_SIZE + 48;
     centered(&c, &big, 2, y, "iOS 26", TEXT);
     y += (int)big.h * 2 + 24;
-    centered(&c, &big, 1, y, "Galaxy S10 - XNU loader", DIM);
+    centered(&c, &big, 1, y, "Galaxy S10+ - XNU loader", DIM);
 
     y = H * 29 / 100;
     for (unsigned i = 0; i < B2L_MENU_COUNT; i++, y += ch + gap) {
