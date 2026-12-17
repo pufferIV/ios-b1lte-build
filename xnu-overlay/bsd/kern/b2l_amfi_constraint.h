@@ -66,6 +66,11 @@ b2l_amfi_constraint_syscall(struct proc *process, int operation, user_addr_t arg
         printf("B2L AMFI: dyld policy for pid %d: 0x%llx\n", proc_getpid(process), flags);
         return copyout(&flags, (user_addr_t)dargs.out, sizeof(flags));
     }
+    if (operation == 0x60) {
+        uint32_t bootflags = 0x86;
+        printf("B2L AMFI: boot-args state for pid %d: 0x%x\n", proc_getpid(process), bootflags);
+        return copyout(&bootflags, argument, sizeof(bootflags));
+    }
     if (operation != 0x66) return ENOTSUP;
     struct b2l_amfi_constraint_args args;
     int error = copyin(argument, &args, sizeof(args));
