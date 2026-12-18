@@ -40,6 +40,12 @@ jobs:
       - name: Test Metal buffer-backed texture bounds
         run: python3 project/tests/test-metal-buffer-texture.py
 
+      - name: Test Metal process admission for icons and widgets
+        run: |
+          set -euxo pipefail
+          clang -std=c11 -Wall -Wextra -Werror project/tests/test-metal-process-policy.c -o "$RUNNER_TEMP/test-metal-process-policy"
+          "$RUNNER_TEMP/test-metal-process-policy"
+
       - name: Install build tools
         run: |
           set -euxo pipefail
