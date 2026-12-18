@@ -304,6 +304,82 @@ static UIImage *b2l_repair_named_glyph(NSString *name, UIImage *original)
     return fallback ?: original;
 }
 
+/* B1L-0375: rasterize the known broken Control Center / Settings glyphs
+ * with CoreGraphics in SpringBoard. This bypasses RenderBox's SDF path for
+ * these named assets; UIKit can still apply the normal template tint. */
+static UIImage *b2l_cpu_glyph(NSString *name)
+{
+    if (!name) return nil;
+    NSString *key = name.lowercaseString;
+    enum { GlyphNone, GlyphAirplane, GlyphMute, GlyphRotation, GlyphBattery } kind = GlyphNone;
+    if ([key containsString:@"airplane"]) kind = GlyphAirplane;
+    else if ([key containsString:@"silent"] || [key containsString:@"mute"] ||
+             [key containsString:@"speaker.slash"] || [key containsString:@"bell.slash"])
+        kind = GlyphMute;
+    else if ([key containsString:@"rotation"] || [key containsString:@"orientation"] ||
+             [key containsString:@"rotate"]) kind = GlyphRotation;
+    else if ([key containsString:@"battery"]) kind = GlyphBattery;
+    if (kind == GlyphNone) return nil;
+
+    const CGFloat side = 64.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 3.0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    if (!c) { UIGraphicsEndImageContext(); return nil; }
+    CGContextSetRGBStrokeColor(c, 1, 1, 1, 1);
+    CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+    CGContextSetLineWidth(c, 4.0);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+
+    if (kind == GlyphAirplane) {
+        CGContextMoveToPoint(c, 31, 59);
+        CGContextAddLineToPoint(c, 35, 36);
+        CGContextAddLineToPoint(c, 57, 22);
+        CGContextAddQuadCurveToPoint(c, 60, 19, 56, 18);
+        CGContextAddLineToPoint(c, 34, 26);
+        CGContextAddLineToPoint(c, 31, 6);
+        CGContextAddLineToPoint(c, 27, 4);
+        CGContextAddLineToPoint(c, 26, 27);
+        CGContextAddLineToPoint(c, 8, 34);
+        CGContextAddLineToPoint(c, 5, 40);
+        CGContextAddLineToPoint(c, 26, 37);
+        CGContextAddLineToPoint(c, 27, 59);
+        CGContextClosePath(c);
+        CGContextFillPath(c);
+    } else if (kind == GlyphMute) {
+        CGContextMoveToPoint(c, 8, 25); CGContextAddLineToPoint(c, 20, 25);
+        CGContextAddLineToPoint(c, 34, 14); CGContextAddLineToPoint(c, 34, 50);
+        CGContextAddLineToPoint(c, 20, 39); CGContextAddLineToPoint(c, 8, 39);
+        CGContextClosePath(c); CGContextFillPath(c);
+        CGContextMoveToPoint(c, 43, 25); CGContextAddLineToPoint(c, 55, 39);
+        CGContextMoveToPoint(c, 55, 25); CGContextAddLineToPoint(c, 43, 39);
+        CGContextStrokePath(c);
+    } else if (kind == GlyphRotation) {
+        CGContextAddArc(c, 31, 32, 22, 0.55, 5.45, 0);
+        CGContextStrokePath(c);
+        CGContextMoveToPoint(c, 48, 7); CGContextAddLineToPoint(c, 57, 8);
+        CGContextAddLineToPoint(c, 56, 18); CGContextStrokePath(c);
+        CGContextMoveToPoint(c, 48, 7); CGContextAddLineToPoint(c, 39, 14);
+        CGContextStrokePath(c);
+    } else if (kind == GlyphBattery) {
+        CGRect body = CGRectMake(8, 17, 44, 30);
+        CGPathRef outline = CGPathCreateWithRoundedRect(body, 5, 5, NULL);
+        CGContextAddPath(c, outline); CGContextStrokePath(c); CGPathRelease(outline);
+        CGContextFillRect(c, CGRectMake(54, 26, 4, 12));
+        CGContextFillRect(c, CGRectMake(13, 22, 27, 20));
+    }
+
+    UIImage *raw = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [raw imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+static UIImage *b2l_repair_named_glyph(NSString *name, UIImage *original)
+{
+    UIImage *fallback = b2l_cpu_glyph(name);
+    return fallback ?: original;
+}
+
 static UIImage *(*sys1_was)(id, SEL, NSString *);
 static UIImage *sys1_hook(id self, SEL cmd, NSString *name)
 {
