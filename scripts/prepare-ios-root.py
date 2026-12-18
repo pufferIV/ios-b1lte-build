@@ -272,14 +272,21 @@ def extension_kit(root):
 
 
 def launchd_disabled(root):
-    """launchd override list: fairplayd.H2 (no FairPlay hardware) and bluetoothd (no driver yet; take it out
-    when Bluetooth work resumes) restart every few seconds, and requests queued on them stalled LaunchServices'
-    app scan in ios-pipa."""
+    """Disable only the unsupported FairPlay daemon.
+
+    WidgetKit depends on Duet scheduling and, for Messages widgets, the embedded
+    imagent auth service. Never carry stale disabled.plist overrides for either
+    service into a newly prepared root: an explicit disabled override prevents
+    launchd from starting the service at all. This does not bypass launchd's
+    runtime throttling or alter any job's KeepAlive/ThrottleInterval policy.
+    """
     root.directory('private/var/db/com.apple.xpc.launchd', 0, 0, 0o755)
     relative = 'private/var/db/com.apple.xpc.launchd/disabled.plist'
     path = root.path(relative)
     data = load(path) if path.exists() else {}
-    data.update({'com.apple.fairplayd.H2': True, 'com.apple.bluetoothd': True})
+    data.pop('com.apple.duetactivityscheduler', None)
+    data.pop('com.apple.imagent.embedded.auth', None)
+    data.update({'com.apple.fairplayd.H2': True})
     root.save(relative, data, 0, 0, 0o644)
 
 
