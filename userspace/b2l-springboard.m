@@ -228,31 +228,107 @@ static void b2l_image_note(const char *kind, NSString *name, id extra, UIImage *
     }
     b2l_log([NSString stringWithFormat:@"image %s %@ %@ -> %@", kind, name, extra ? [extra description] : @"", img ? [NSString stringWithFormat:@"%.0fx%.0f scale %.0f", img.size.width, img.size.height, img.scale] : @"NIL"]);
 }
+/* B1L-0375: rasterize a small set of broken Control Center / Settings glyphs
+ * with CoreGraphics in SpringBoard. This bypasses RenderBox's SDF path for
+ * these named assets; the returned alpha mask remains template-tinted by UIKit. */
+static UIImage *b2l_cpu_glyph(NSString *name)
+{
+    if (!name) return nil;
+    NSString *key = name.lowercaseString;
+    enum { GlyphNone, GlyphAirplane, GlyphMute, GlyphRotation, GlyphBattery } kind = GlyphNone;
+    if ([key containsString:@"airplane"]) kind = GlyphAirplane;
+    else if ([key containsString:@"silent"] || [key containsString:@"mute"] ||
+             [key containsString:@"speaker.slash"] || [key containsString:@"bell.slash"])
+        kind = GlyphMute;
+    else if ([key containsString:@"rotation"] || [key containsString:@"orientation"] ||
+             [key containsString:@"rotate"]) kind = GlyphRotation;
+    else if ([key containsString:@"battery"]) kind = GlyphBattery;
+    if (kind == GlyphNone) return nil;
+
+    const CGFloat side = 64.0;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 3.0);
+    CGContextRef c = UIGraphicsGetCurrentContext();
+    if (!c) { UIGraphicsEndImageContext(); return nil; }
+    CGContextSetRGBStrokeColor(c, 1, 1, 1, 1);
+    CGContextSetRGBFillColor(c, 1, 1, 1, 1);
+    CGContextSetLineWidth(c, 4.0);
+    CGContextSetLineCap(c, kCGLineCapRound);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+
+    if (kind == GlyphAirplane) {
+        CGContextMoveToPoint(c, 31, 59);
+        CGContextAddLineToPoint(c, 35, 36);
+        CGContextAddLineToPoint(c, 57, 22);
+        CGContextAddQuadCurveToPoint(c, 60, 19, 56, 18);
+        CGContextAddLineToPoint(c, 34, 26);
+        CGContextAddLineToPoint(c, 31, 6);
+        CGContextAddLineToPoint(c, 27, 4);
+        CGContextAddLineToPoint(c, 26, 27);
+        CGContextAddLineToPoint(c, 8, 34);
+        CGContextAddLineToPoint(c, 5, 40);
+        CGContextAddLineToPoint(c, 26, 37);
+        CGContextAddLineToPoint(c, 27, 59);
+        CGContextClosePath(c);
+        CGContextFillPath(c);
+    } else if (kind == GlyphMute) {
+        CGContextMoveToPoint(c, 8, 25); CGContextAddLineToPoint(c, 20, 25);
+        CGContextAddLineToPoint(c, 34, 14); CGContextAddLineToPoint(c, 34, 50);
+        CGContextAddLineToPoint(c, 20, 39); CGContextAddLineToPoint(c, 8, 39);
+        CGContextClosePath(c); CGContextFillPath(c);
+        CGContextMoveToPoint(c, 43, 25); CGContextAddLineToPoint(c, 55, 39);
+        CGContextMoveToPoint(c, 55, 25); CGContextAddLineToPoint(c, 43, 39);
+        CGContextStrokePath(c);
+    } else if (kind == GlyphRotation) {
+        CGContextAddArc(c, 31, 32, 22, 0.55, 5.45, 0);
+        CGContextStrokePath(c);
+        CGContextMoveToPoint(c, 48, 7); CGContextAddLineToPoint(c, 57, 8);
+        CGContextAddLineToPoint(c, 56, 18); CGContextStrokePath(c);
+        CGContextMoveToPoint(c, 48, 7); CGContextAddLineToPoint(c, 39, 14);
+        CGContextStrokePath(c);
+    } else if (kind == GlyphBattery) {
+        CGRect body = CGRectMake(8, 17, 44, 30);
+        CGPathRef outline = CGPathCreateWithRoundedRect(body, 5, 5, NULL);
+        CGContextAddPath(c, outline); CGContextStrokePath(c); CGPathRelease(outline);
+        CGContextFillRect(c, CGRectMake(54, 26, 4, 12));
+        CGContextFillRect(c, CGRectMake(13, 22, 27, 20));
+    }
+
+    UIImage *raw = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return [raw imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
+static UIImage *b2l_repair_named_glyph(NSString *name, UIImage *original)
+{
+    UIImage *fallback = b2l_cpu_glyph(name);
+    return fallback ?: original;
+}
+
 static UIImage *(*sys1_was)(id, SEL, NSString *);
 static UIImage *sys1_hook(id self, SEL cmd, NSString *name)
 {
-    UIImage *r = sys1_was(self, cmd, name);
+    UIImage *r = b2l_repair_named_glyph(name, sys1_was(self, cmd, name));
     b2l_image_note("systemImageNamed", name, nil, r);
     return r;
 }
 static UIImage *(*sys2_was)(id, SEL, NSString *, id);
 static UIImage *sys2_hook(id self, SEL cmd, NSString *name, id config)
 {
-    UIImage *r = sys2_was(self, cmd, name, config);
+    UIImage *r = b2l_repair_named_glyph(name, sys2_was(self, cmd, name, config));
     b2l_image_note("systemImageNamed:config", name, nil, r);
     return r;
 }
 static UIImage *(*bun1_was)(id, SEL, NSString *, NSBundle *, id);
 static UIImage *bun1_hook(id self, SEL cmd, NSString *name, NSBundle *bundle, id traits)
 {
-    UIImage *r = bun1_was(self, cmd, name, bundle, traits);
+    UIImage *r = b2l_repair_named_glyph(name, bun1_was(self, cmd, name, bundle, traits));
     b2l_image_note("imageNamed:inBundle", name, bundle.bundlePath.lastPathComponent, r);
     return r;
 }
 static UIImage *(*bun2_was)(id, SEL, NSString *, NSBundle *, id);
 static UIImage *bun2_hook(id self, SEL cmd, NSString *name, NSBundle *bundle, id config)
 {
-    UIImage *r = bun2_was(self, cmd, name, bundle, config);
+    UIImage *r = b2l_repair_named_glyph(name, bun2_was(self, cmd, name, bundle, config));
     b2l_image_note("imageNamed:inBundle:config", name, bundle.bundlePath.lastPathComponent, r);
     return r;
 }
