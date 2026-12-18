@@ -228,6 +228,17 @@ static void b2l_image_note(const char *kind, NSString *name, id extra, UIImage *
     }
     b2l_log([NSString stringWithFormat:@"image %s %@ %@ -> %@", kind, name, extra ? [extra description] : @"", img ? [NSString stringWithFormat:@"%.0fx%.0f scale %.0f", img.size.width, img.size.height, img.scale] : @"NIL"]);
 }
+static BOOL b2l_is_cpu_glyph_name(NSString *name)
+{
+    if (!name) return NO;
+    NSString *key = name.lowercaseString;
+    return [key containsString:@"airplane"] ||
+           [key containsString:@"silent"] || [key containsString:@"mute"] ||
+           [key containsString:@"speaker.slash"] || [key containsString:@"bell.slash"] ||
+           [key containsString:@"rotation"] || [key containsString:@"orientation"] ||
+           [key containsString:@"rotate"] || [key containsString:@"battery"];
+}
+
 /* B1L-0375: rasterize a small set of broken Control Center / Settings glyphs
  * with CoreGraphics in SpringBoard. This bypasses RenderBox's SDF path for
  * these named assets; the returned alpha mask remains template-tinted by UIKit. */
@@ -303,7 +314,7 @@ static UIImage *b2l_repair_named_glyph(NSString *name, UIImage *original)
     /* Preserve Apple's exact glyph, including battery fill/state, but turn its
      * vector/SDF-backed UIImage into a CPU-rendered bitmap before SpringBoard
      * hands it to the live icon/Control Center composition path. */
-    if (b2l_cpu_glyph(name) == nil)
+    if (!b2l_is_cpu_glyph_name(name))
         return original;
 
     if (original && original.size.width > 0 && original.size.height > 0) {
