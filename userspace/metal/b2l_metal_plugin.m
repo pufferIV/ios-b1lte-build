@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause
  * B1L-0080, Metal M6b: the plug-in Metal loads for IOAcceleratorES when the kernel's switch b2l_metal_ui is on
- * (MetalPluginName B2LMetalV4, MetalPluginClassName B2LMetalUIDevice; B2LMetalAccel.cpp). It is a thin bundle over
+ * (MetalPluginName B2LMetalv168, MetalPluginClassName B2LMetalUIDevice; B2LMetalAccel.cpp). It is a thin bundle over
  * Scion's Mali driver, libhakiosmetal (linked by its install name, so every process shares the one image the tests and
- * M6a also load): B2LMetalUIDevice is HakiosMetalDevice, shown ONLY to the window server, backboardd -- QuartzCore
- * there takes it instead of the CPU renderer. Every other process gets no device from Metal's discovery, as before.
+ * M6a also load): B2LMetalUIDevice is HakiosMetalDevice, shown ONLY to processes admitted by the policy below.
  * Log prefix "b2l-plugin:" (kern.hakios.say).
  */
 #import <Foundation/Foundation.h>
@@ -13,6 +12,7 @@
 #include <string.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
+#include "b2l_metal_process_policy.h"
 
 @interface HakiosMetalDevice : NSObject
 - (instancetype)initWithAcceleratorPort:(io_service_t)port;
@@ -36,38 +36,30 @@ psay(const char *format, ...)
 @implementation B2LMetalUIDevice
 - (instancetype)initWithAcceleratorPort:(io_service_t)port
 {
-	/* B2L (B1L-0185): the window server, and the processes that draw icons, widgets and Control Center glyphs
-	 * offscreen and get nothing on screen without a GPU (SpringBoard, chronod, iconservicesagent) */
-	/* B1L-0269: the window server alone again, as before B1L-0185. Icons, widgets and Control Center glyphs are
-	 * drawn without the GPU by Apple's own code (right, but Clock, Calendar and widgets stay empty as in 0184).
-	 * Boot-arg b2l_gpu_icons=1 brings back the 0185 list, b2l_gpu_all=1 every process (the 0248 behaviour).
-	 * A process the sandbox stops from reading kern.bootargs reads neither, so it stays without a GPU. */
-	/* B1L-0292 (O1, docs/journal/suivi-plan-gpu.md): every process gets the Mali but those that draw the home screen's icons,
-	 * widgets, snapshots and posters, whose GPU drawing is still wrong (enquete-icones-lenteur.md). The first three
-	 * come back with b2l_gpu_icons=1, all of them with b2l_gpu_all=1; b2l_gpu_apps=0 is 0269 again (backboardd alone).
-	 * Shaders are now kept on disk for every process (B1L-0290), so each compiles once, not at every boot. */
-	static const char *const denied[] = { "SpringBoard", "chronod", "iconservicesagent", "WidgetRenderer_Default",
-	    "SBRendererService",   /* B1L-0337: PosterBoard and MercuryPosterExtension get the Mali, to draw Apple's wallpaper */
-	    "com.apple.WebKit.GPU" };   /* B1L-0294: Safari's pages came out white with it on the Mali (0292/0293) */
+	/* B1L-0292: home-screen icons and WidgetKit are opt-in because their live
+	 * RenderBox paths were not correct when first enabled. The shader disk
+	 * cache and buffer reuse work have since reduced their startup/memory cost.
+	 *
+	 * b2l_gpu_icons=1 admits SpringBoard, chronod, iconservicesagent AND
+	 * WidgetRenderer_Default. The latter was accidentally left out of the
+	 * original three-process allow-list, so WidgetKit extensions could launch
+	 * but their renderer still had no Mali device.
+	 *
+	 * SBRendererService / PosterBoard remains excluded: its CoreImage
+	 * parallax path has produced renderer aborts on this Mali port. WebKit GPU
+	 * remains excluded because its pages rendered white.
+	 */
 	const char *me = getprogname();
 	char args[1024] = "";
 	size_t len = sizeof(args) - 1;
 	(void)sysctlbyname("kern.bootargs", args, &len, NULL, 0);
+	bool all = strstr(args, "b2l_gpu_all=1") != NULL;
 	bool icons = strstr(args, "b2l_gpu_icons=1") != NULL;
-	bool ok = strstr(args, "b2l_gpu_all=1") != NULL || (me != NULL && strcmp(me, "backboardd") == 0);
-	if (!ok && me != NULL && strstr(args, "b2l_gpu_apps=0") == NULL) {
-		ok = true;
-		for (unsigned i = 0; i < sizeof(denied) / sizeof(denied[0]); i++)
-			if (strcmp(me, denied[i]) == 0)
-				ok = icons && i < 3;
-	}
-	if (!ok) {
-		/* not the window server: no device, as the hidden plug-in of B1L-0049. NOT released: -[_MTLDevice dealloc]
-		 * on an object _MTLDevice never initialised crashed SpringBoard four times a boot (B1L-0085..0087, EXC_BAD_ACCESS
-		 * in its dealloc, via -[HakiosMetalDevice dealloc]); one unused object a process is the price. */
+	bool apps_disabled = strstr(args, "b2l_gpu_apps=0") != NULL;
+	if (!b2l_metal_process_allowed(me, all, icons, apps_disabled))
 		return nil;
-	}
-	psay("%s (pid %d) asks for a device: the Mali's", me, getpid());
+
+	psay("%s (pid %d) asks for a device: the Mali's", me ? me : "(unknown)", getpid());
 	self = [super initWithAcceleratorPort:port];
 	psay("device %s", self != nil ? "made" : "NOT made");
 	return self;
