@@ -300,8 +300,26 @@ static UIImage *b2l_cpu_glyph(NSString *name)
 
 static UIImage *b2l_repair_named_glyph(NSString *name, UIImage *original)
 {
-    UIImage *fallback = b2l_cpu_glyph(name);
-    return fallback ?: original;
+    /* Preserve Apple's exact glyph, including battery fill/state, but turn its
+     * vector/SDF-backed UIImage into a CPU-rendered bitmap before SpringBoard
+     * hands it to the live icon/Control Center composition path. */
+    if (b2l_cpu_glyph(name) == nil)
+        return original;
+
+    if (original && original.size.width > 0 && original.size.height > 0) {
+        CGFloat scale = original.scale > 0 ? original.scale : 3.0;
+        UIGraphicsBeginImageContextWithOptions(original.size, NO, scale);
+        [original drawInRect:(CGRect){ CGPointZero, original.size }];
+        UIImage *raster = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (raster)
+            return [raster imageWithRenderingMode:original.renderingMode];
+    }
+
+    /* Only synthesize a generic shape when the original asset is actually
+     * absent. This is a last-resort placeholder, not a replacement for a
+     * valid Apple glyph. */
+    return b2l_cpu_glyph(name);
 }
 
 /* B1L-0375: rasterize the known broken Control Center / Settings glyphs
