@@ -4,7 +4,7 @@
 Run as root with volume ownership enabled. This applies generic A5-derived
 Setup/migration preferences, creates runtime directories, and adds cryptex
 fallback hard links for ignition_level=1. B1L-0250 adds settings from ios-pipa (MIT): ExtensionKit
-code-signing flag off, fairplayd.H2/bluetoothd disabled, launchd _PanicOnCrash off, SpringBoard watchdogs off
+code-signing flag off, unsupported fairplayd.H2 disabled, launchd _PanicOnCrash off, SpringBoard watchdogs off
 and the ByHost migration preference. It does not patch Apple executables or create MCM container identities.
 Activation still requires mobileactivationd's native Hactivation gate; seeded
 preferences alone do not establish an activated device. See --dry-run first.
@@ -16,6 +16,8 @@ from pathlib import Path
 import plistlib
 import stat
 import tempfile
+
+from b2l_launchd_policy import build_disabled_overrides
 
 
 class Root:
@@ -284,9 +286,7 @@ def launchd_disabled(root):
     relative = 'private/var/db/com.apple.xpc.launchd/disabled.plist'
     path = root.path(relative)
     data = load(path) if path.exists() else {}
-    data.pop('com.apple.duetactivityscheduler', None)
-    data.pop('com.apple.imagent.embedded.auth', None)
-    data.update({'com.apple.fairplayd.H2': True})
+    data = build_disabled_overrides(data)
     root.save(relative, data, 0, 0, 0o644)
 
 
