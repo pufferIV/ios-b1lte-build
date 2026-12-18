@@ -4331,3 +4331,17 @@ if 'B1L-0374' not in u:
     open(q, 'w').write(u)
 print('air-b2l: purgeable Panfrost BO cache raised to 256 MB (B1L-0374)')
 
+# B1L-0376 (Jesvi-iOS panfrost-retain, adapted): keep recently used BOs for
+# 30 s so CoreAnimation's 5-25 s allocation bursts can reuse them. B2L's
+# existing 256 MB cap and purgeable mappings remain the memory-pressure guard.
+q = sys.argv[1] + '/../../gallium/drivers/panfrost/pan_bo.c'
+u = open(q).read()
+if 'B1L-0376' not in u:
+    a = 'if (time.tv_sec - entry->last_used <= 2)'
+    b = 'if (time.tv_sec - entry->last_used <= 30) /* B2L (B1L-0376): Jesvi retention window */'
+    if u.count(a) != 1:
+        sys.exit('air-b2l: pan_bo.c stale BO age is not as expected (B1L-0376)')
+    u = u.replace(a, b)
+    open(q, 'w').write(u)
+print('air-b2l: cached Panfrost BOs retained for 30 s within the 256 MB cap (B1L-0376)')
+
